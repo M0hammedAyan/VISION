@@ -9,6 +9,7 @@ from typing import Callable, Protocol, Sequence
 
 from vision.gateway import call_model
 from vision.messages import IncomingMessage, is_user_source
+from vision.mode import ModeController
 from vision.persona import load_vision_persona
 from vision.voice import listen, speak
 
@@ -65,17 +66,24 @@ class VisionAgent:
         *,
         history_token_budget: int = DEFAULT_HISTORY_TOKEN_BUDGET,
         model_call: Callable = call_model,
+        mode_controller: ModeController | None = None,
     ) -> None:
         if history_token_budget < 1:
             raise ValueError("history_token_budget must be positive.")
         self.memory = memory
         self.history_token_budget = history_token_budget
         self.model_call = model_call
+        self.mode_controller = mode_controller or ModeController()
         self.history: list[HistoryTurn] = []
 
     def handle_message(self, message: IncomingMessage) -> AgentReply:
         """Handle a tagged message; only user sources may issue local commands."""
         normalized = message.content.strip()
+        mode_decision = self.mode_controller.handle_message(message)
+        if mode_decision.handled:
+            response = mode_decision.response or ""
+            self._append_history(message, response)
+            return AgentReply(response)
         if is_user_source(message.source):
             if normalized.casefold() in EXIT_COMMANDS:
                 return AgentReply("Goodbye.", exit_requested=True)

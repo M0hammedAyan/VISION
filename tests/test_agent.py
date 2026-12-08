@@ -1,4 +1,6 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -10,6 +12,7 @@ from vision.agent import (
     run_chat,
 )
 from vision.messages import IncomingMessage
+from vision.mode import ModeController
 from vision.persona import load_vision_persona
 
 
@@ -114,6 +117,21 @@ class VisionAgentTests(unittest.TestCase):
         listen.assert_called_once_with(agent="vision")
         message = interactive_agent.handle_message.call_args.args[0]
         self.assertEqual(message.source, "user_voice")
+
+    def test_user_mode_command_is_confirmed_without_a_model_call(self):
+        with TemporaryDirectory() as directory:
+            mode = ModeController(Path(directory) / "session.json")
+            agent = VisionAgent(
+                self.memory,
+                model_call=self.model_call,
+                mode_controller=mode,
+            )
+            with patch("vision.mode.append_event"):
+                reply = agent.handle_message(
+                    IncomingMessage("Vision, go private", "user_text")
+                )
+        self.assertEqual(reply.text, "Mode set to PRIVATE.")
+        self.model_call.assert_not_called()
 
 
 if __name__ == "__main__":

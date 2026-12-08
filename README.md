@@ -44,6 +44,8 @@ The standard self-test runs the offline unit tests and verifies the config and a
 
 Run the text-first VISION agent with `python -m vision.agent`; add `--voice` to use push-to-talk and speech playback. Type `/exit` to stop. Long-term memory is saved only with explicit commands such as `/remember goal: ...`, `/remember project: ...`, and `/remember preference: ...`. Each incoming message is tagged with its source; only user text and voice can issue these commands.
 
+VISION starts in `AUTO` mode. Say or type `Vision, go private`, `use cloud`, or `auto mode` to change it; changes are persisted in ignored `data\vision_session.json` and confirmed in text (and spoken when `--voice` is enabled). Until sensitivity detection and redaction are implemented, VISION continues to use the local route in every mode.
+
 Local inference is serialized so the gateway and voice engine do not run local models concurrently. Whisper runs on CPU (`small`, int8); Ollama remains configured to use one model. See [docs/benchmarks.md](docs/benchmarks.md) for the recorded Qwen3.5 4B Q4_K_M measurement.
 
 ## Voice

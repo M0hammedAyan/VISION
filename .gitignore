@@ -9,6 +9,7 @@ __pycache__/
 data/*.db
 data/*.db-*
 data/*.lock
+data/vision_session.json
 data/chroma/
 data/audit.jsonl
 data/voices/

@@ -1,0 +1,139 @@
+"""Persisted, source-gated operating modes for the VISION agent."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+from vision.audit import append_event
+from vision.messages import IncomingMessage, is_user_source
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_STATE_PATH = PROJECT_ROOT / "data" / "vision_session.json"
+Mode = Literal["AUTO", "CLOUD", "PRIVATE"]
+MODE_PHRASES: dict[str, Mode] = {
+    "auto mode": "AUTO",
+    "go auto": "AUTO",
+    "use cloud": "CLOUD",
+    "cloud mode": "CLOUD",
+    "go private": "PRIVATE",
+    "private mode": "PRIVATE",
+}
+
+
+class ModeStateError(RuntimeError):
+    """Raised when persisted mode state cannot be safely read or written."""
+
+
+class ModeTaskUnsupported(RuntimeError):
+    """Raised when a task has no implementation for the active privacy mode."""
+
+
+@dataclass(frozen=True)
+class ModeDecision:
+    handled: bool
+    response: str | None = None
+
+
+def _normalize_phrase(content: str) -> str:
+    phrase = content.casefold().strip()
+    phrase = re.sub(r"^vision[\s,:-]+", "", phrase)
+    return re.sub(r"[.!?]+$", "", phrase).strip()
+
+
+class ModeController:
+    """Control mode changes only from user voice or text messages."""
+
+    def __init__(self, state_path: Path | str = DEFAULT_STATE_PATH) -> None:
+        self.state_path = Path(state_path)
+        self.mode = self._load_mode()
+
+    def _load_mode(self) -> Mode:
+        if not self.state_path.exists():
+            return "AUTO"
+        try:
+            state = json.loads(self.state_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ModeStateError(f"Could not read VISION session state: {self.state_path}") from exc
+        if not isinstance(state, dict) or state.get("mode") not in {"AUTO", "CLOUD", "PRIVATE"}:
+            raise ModeStateError(f"Invalid VISION mode state: {self.state_path}")
+        return state["mode"]
+
+    def _save_mode(self) -> None:
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps({"mode": self.mode}, ensure_ascii=False)
+        temporary_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self.state_path.parent,
+                prefix=".vision-session-",
+                suffix=".tmp",
+                delete=False,
+            ) as state_file:
+                temporary_path = Path(state_file.name)
+                state_file.write(payload)
+                state_file.flush()
+                os.fsync(state_file.fileno())
+            os.replace(temporary_path, self.state_path)
+        except OSError as exc:
+            raise ModeStateError(f"Could not save VISION session state: {self.state_path}") from exc
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+
+    @staticmethod
+    def _requested_mode(content: str) -> Mode | None:
+        normalized = _normalize_phrase(content)
+        for phrase, mode in MODE_PHRASES.items():
+            if normalized == phrase:
+                return mode
+        return None
+
+    @staticmethod
+    def _contains_control_attempt(content: str) -> bool:
+        normalized = _normalize_phrase(content)
+        return any(phrase in normalized for phrase in MODE_PHRASES)
+
+    def handle_message(self, message: IncomingMessage) -> ModeDecision:
+        requested = self._requested_mode(message.content)
+        if is_user_source(message.source):
+            if requested is None:
+                return ModeDecision(False)
+            previous = self.mode
+            self.mode = requested
+            if self.mode != previous:
+                self._save_mode()
+            append_event(
+                agent="vision",
+                action="mode_change",
+                route="local",
+                model="mode-controller",
+                result="success",
+                reason=f"User changed mode from {previous} to {self.mode}.",
+            )
+            return ModeDecision(True, f"Mode set to {self.mode}.")
+
+        if self._contains_control_attempt(message.content):
+            append_event(
+                agent="vision",
+                action="control_attempt",
+                route="local",
+                model="mode-controller",
+                result="blocked",
+                reason=f"Blocked mode-control attempt from source={message.source}.",
+            )
+        return ModeDecision(False)
+
+    def require_task_support(self, task_kind: str) -> None:
+        if self.mode == "PRIVATE" and task_kind.casefold() == "video":
+            raise ModeTaskUnsupported(
+                "PRIVATE mode cannot run video tasks because no local video "
+                "processing route is configured."
+            )
