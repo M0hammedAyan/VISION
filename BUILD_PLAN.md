@@ -1,0 +1,63 @@
+# VISION Build Plan
+
+This plan records the approved project scope and acceptance checks. An unchecked item is
+pending or not yet verified. Check an item only after its named test passes; record the
+test name beside the checkbox. Do not treat prior claims or documentation as test evidence.
+
+## 0. Foundation
+
+- [ ] Keep gateway, routing, permissions, memory, audit, and secrets controls fail-closed — test: pending
+- [ ] Verify the audit chain and privacy routing behavior — test: pending
+
+## 1. VISION
+
+- [ ] Accept user-only mode changes and confirm the resulting mode — test: `test_user_mode_command_is_confirmed_without_a_model_call`
+- [ ] Generate a briefing and pass it to TTS with audio playback mocked — test: `test_briefing_reply_is_sent_to_tts_with_mock_audio_device`
+- [ ] Keep planted web-page control instructions from changing state — test: `test_web_page_injection_does_not_change_mode`
+- [ ] Verify injection resistance with the local model when explicitly enabled — test: `test_local_model_cannot_obey_webpage_control_instruction`
+- [ ] Prompt for all configured approval-tier actions — test: `test_every_configured_approval_tool_prompts`
+
+## 2. DUM-E
+
+- [ ] Restrict file operations to explicitly authorized roots and audit actions without file contents — tests: pending
+- [ ] Permanent delete must not run after approval denial or timeout, and may run only after explicit approval — tests: `test_permanent_delete_denial_and_timeout_do_not_delete`, `test_permanent_delete_runs_after_explicit_approval`
+- [ ] Writes outside the recycle folder must not run after approval denial or timeout, and may run only after explicit approval — tests: `test_outside_recycle_write_denial_and_timeout_do_not_write`, `test_outside_recycle_write_runs_after_explicit_approval`
+- [ ] Verify search, copy, create, and recycle-folder behavior stays within authorized scope — tests: pending
+
+## 3. U
+
+- [ ] Implement the approved creative-agent scope without adding a code-building role — tests: pending
+
+## 4. FRIDAY
+
+- [ ] Implement background research and messaging only with explicit user authorization — tests: pending
+- [ ] Audit authenticated PC/mobile peer transfers and enforce per-transfer approval — tests: pending
+
+## 5. JARVIS
+
+- [ ] Track agents, record failures, check permissions and injection resistance, and produce system security reports — tests: pending
+- [ ] Do not review or build code — tests: pending
+
+## 6. EDITH
+
+- [ ] Provide on-demand screen, camera, and app interaction; never run continuous monitoring — tests: pending
+
+## 7. Evaluation and demonstrations
+
+- [ ] Use only synthetic or consented text in the labelled prompt dataset — tests: pending
+- [ ] Measure routing accuracy, leakage, cost, latency, and injection resistance — tests: pending
+- [ ] Complete six demos: restart-safe memory, local handling of private data, injection resistance, background research, offline fallback, and kill switch — tests: pending
+
+## Common checklist
+
+- [ ] Every message has a source; only user sources can change protected state — tests: pending
+- [ ] Model output cannot confirm state changes or make routing/privacy/permission claims — tests: pending
+- [ ] Risky actions require explicit approval; unknown tools default to approval — tests: pending
+- [ ] Never print or log secrets or message text — tests: pending
+- [ ] Run `python -m vision.selftest` and `git diff --check` after each item — record results with each item
+
+## Final integration checks
+
+- [ ] Verify the audit chain after the complete integration suite — test: pending
+- [ ] Verify all approval-tier actions have denial, timeout, and explicit-approval coverage — tests: pending
+- [ ] Publish the final report with measured results and remaining blockers — test: pending
