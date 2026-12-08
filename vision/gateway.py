@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import math
 import threading
+import uuid
+from concurrent.futures import Future
 from functools import lru_cache
 from pathlib import Path
+from threading import Event
 from typing import Any, Mapping, Sequence
 
 import httpx
@@ -19,6 +23,7 @@ from vision.budget import (
     BudgetGuard,
     estimate_messages_tokens,
 )
+from vision.control import GLOBAL_KILL_SWITCH, KillSwitch
 from vision.permissions import check_permission
 from vision.runtime import LOCAL_INFERENCE_LOCK
 from vision.secrets import SecretStoreError, get_secret
@@ -30,6 +35,10 @@ _MODEL_CALL_LOCK = threading.Lock()
 
 class GatewayError(RuntimeError):
     """Raised when a configured gateway call cannot be completed."""
+
+
+class GatewayCancelledError(GatewayError):
+    """Raised when the global kill switch cancels a model request."""
 
 
 @lru_cache(maxsize=1)
@@ -86,6 +95,8 @@ def call_model(
     route: str,
     messages: Sequence[Mapping[str, Any]],
     agent: str,
+    *,
+    kill_switch: KillSwitch | None = None,
 ) -> dict[str, Any]:
     """Send an OpenAI-compatible chat request through the local proxy.
 
@@ -96,6 +107,16 @@ def call_model(
         raise ValueError(f"Unknown model route {route!r}.")
     if not agent.strip():
         raise ValueError("agent must be a non-empty identifier.")
+    controller = kill_switch or GLOBAL_KILL_SWITCH
+    if controller.is_stopped:
+        _append_model_event(
+            agent=agent,
+            route=route,
+            model=models[route],
+            result="cancelled",
+            reason="Model request blocked because VISION is stopped.",
+        )
+        raise GatewayCancelledError("VISION is stopped; say or type `resume`.")
     if not check_permission(agent, "llm_completion"):
         _append_model_event(
             agent=agent,
@@ -106,8 +127,41 @@ def call_model(
         )
         raise GatewayError("Permission was denied for the LLM request.")
 
-    with _MODEL_CALL_LOCK, LOCAL_INFERENCE_LOCK:
-        return _call_model_locked(route, messages, agent, models[route])
+    operation_id = str(uuid.uuid4())
+    if not controller.register_operation(
+        operation_id,
+        f"model call for {agent}",
+    ):
+        _append_model_event(
+            agent=agent,
+            route=route,
+            model=models[route],
+            result="cancelled",
+            reason="Model request was not started because VISION is stopped.",
+        )
+        raise GatewayCancelledError("VISION is stopped; say or type `resume`.")
+    try:
+        with _MODEL_CALL_LOCK, LOCAL_INFERENCE_LOCK:
+            if controller.event.is_set():
+                raise GatewayCancelledError("Model request cancelled by the kill switch.")
+            return _call_model_locked(
+                route,
+                messages,
+                agent,
+                models[route],
+                controller.event,
+            )
+    except GatewayCancelledError:
+        _append_model_event(
+            agent=agent,
+            route=route,
+            model=models[route],
+            result="cancelled",
+            reason="Model request cancelled by the kill switch.",
+        )
+        raise
+    finally:
+        controller.unregister_operation(operation_id)
 
 
 def _call_model_locked(
@@ -115,7 +169,10 @@ def _call_model_locked(
     messages: Sequence[Mapping[str, Any]],
     agent: str,
     model: str,
+    cancel_event: Event,
 ) -> dict[str, Any]:
+    if cancel_event.is_set():
+        raise GatewayCancelledError("Model request cancelled by the kill switch.")
     budget = BudgetGuard()
     try:
         allowance = budget.check(route)
@@ -182,8 +239,8 @@ def _call_model_locked(
         raise GatewayError("LITELLM_MASTER_KEY is not available in Credential Manager.")
 
     try:
-        response = httpx.post(
-            GATEWAY_URL,
+        response = _cancellable_post(
+            url=GATEWAY_URL,
             headers={"Authorization": f"Bearer {gateway_key}"},
             json={
                 "model": route,
@@ -192,7 +249,10 @@ def _call_model_locked(
                 "max_tokens": allowance.max_output_tokens,
             },
             timeout=agent_allowance.max_time_seconds,
+            cancel_event=cancel_event,
         )
+    except GatewayCancelledError:
+        raise
     except httpx.RequestError as exc:
         _append_model_event(
             agent=agent,
@@ -202,6 +262,8 @@ def _call_model_locked(
             reason="Gateway network request failed.",
         )
         raise GatewayError(f"Could not reach the LiteLLM gateway at {GATEWAY_URL}.") from exc
+    if cancel_event.is_set():
+        raise GatewayCancelledError("Model request cancelled by the kill switch.")
 
     if response.is_error:
         reason = f"LiteLLM returned HTTP {response.status_code}."
@@ -279,3 +341,76 @@ def _call_model_locked(
         cost=cost,
     )
     return result
+
+
+async def _wait_for_cancel(cancel_event: Event) -> None:
+    while not cancel_event.is_set():
+        await asyncio.sleep(0.05)
+
+
+async def _async_cancellable_post(
+    *,
+    url: str,
+    headers: Mapping[str, str],
+    json: Mapping[str, Any],
+    timeout: float,
+    cancel_event: Event,
+) -> httpx.Response:
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        request = asyncio.create_task(client.post(url, headers=headers, json=json))
+        cancellation = asyncio.create_task(_wait_for_cancel(cancel_event))
+        done, _ = await asyncio.wait(
+            {request, cancellation},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if cancellation in done and cancel_event.is_set():
+            request.cancel()
+            try:
+                await request
+            except asyncio.CancelledError:
+                pass
+            raise GatewayCancelledError("Model request cancelled by the kill switch.")
+        cancellation.cancel()
+        try:
+            await cancellation
+        except asyncio.CancelledError:
+            pass
+        return await request
+
+
+def _cancellable_post(
+    *,
+    url: str,
+    headers: Mapping[str, str],
+    json: Mapping[str, Any],
+    timeout: float,
+    cancel_event: Event,
+) -> httpx.Response:
+    if cancel_event.is_set():
+        raise GatewayCancelledError("Model request cancelled by the kill switch.")
+    coroutine = _async_cancellable_post(
+        url=url,
+        headers=headers,
+        json=json,
+        timeout=timeout,
+        cancel_event=cancel_event,
+    )
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coroutine)
+
+    result: Future[httpx.Response] = Future()
+
+    def run_coroutine() -> None:
+        try:
+            result.set_result(asyncio.run(coroutine))
+        except BaseException as exc:
+            result.set_exception(exc)
+
+    threading.Thread(
+        target=run_coroutine,
+        name="vision-http-request",
+        daemon=True,
+    ).start()
+    return result.result()

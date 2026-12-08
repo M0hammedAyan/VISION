@@ -44,6 +44,8 @@ The standard self-test runs the offline unit tests and verifies the config and a
 
 Run the text-first VISION agent with `python -m vision.agent`; add `--voice` to use push-to-talk and speech playback. Type `/exit` to stop. Long-term memory is saved only with explicit commands such as `/remember goal: ...`, `/remember project: ...`, and `/remember preference: ...`. Each incoming message is tagged with its source; only user text and voice can issue these commands.
 
+Say or type `Vision, stop everything` to persistently stop VISION and cancel active stub/model work; on Windows, `Ctrl+Alt+S` does the same. VISION reports what was active, and no new work starts until you say or type `resume`. The stopped flag is stored in ignored `data\vision_kill.json`.
+
 Use `/task <instruction>` to send a request to one of the six deterministic stub agents. VISION routes planning to JARVIS, research to FRIDAY, explanations to EDITH, organization to DUM-E, creative tasks to U, and coding/testing to ULTRON. These are test stubs only; together with VISION they make seven agents.
 
 Address an agent directly with `U, make a poster`; that agent becomes the reply target and its name/voice is used for subsequent replies. Say or type `respond to VISION` to restore VISION as the target. Untrusted agent or external messages cannot change the reply target.

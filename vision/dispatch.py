@@ -9,6 +9,7 @@ from typing import Literal, Mapping, Protocol
 
 from vision.audit import append_event
 from vision.budget import BudgetError, BudgetGuard, estimate_tokens
+from vision.control import GLOBAL_KILL_SWITCH, KillSwitch
 from vision.messages import IncomingMessage, MessageSource, is_user_source
 from vision.permissions import check_permission
 from vision.voice import speak
@@ -136,6 +137,16 @@ class StubAgent:
             "agent",
             "running",
         )
+        if cancel_event is not None and cancel_event.is_set():
+            return ResultMessage(
+                running.task_id,
+                running.from_agent,
+                running.to_agent,
+                running.instruction,
+                running.source,
+                "cancelled",
+                error="Task cancelled by the kill switch.",
+            )
         if (
             timeout_seconds is not None
             and self.work_delay_seconds > timeout_seconds
@@ -203,6 +214,7 @@ class TaskDispatcher:
         agents: Mapping[str, StubAgent] | None = None,
         audit_fn=append_event,
         budget_guard: BudgetGuard | None = None,
+        kill_switch: KillSwitch | None = None,
     ) -> None:
         self.agents = dict(agents) if agents is not None else {
             agent_id: StubAgent(agent_id, memory)
@@ -212,6 +224,7 @@ class TaskDispatcher:
             raise ValueError("Stub registry must contain every configured stub agent.")
         self.audit_fn = audit_fn
         self.budget_guard = budget_guard or BudgetGuard()
+        self.kill_switch = kill_switch or GLOBAL_KILL_SWITCH
 
     @staticmethod
     def choose_agent(instruction: str) -> str:
@@ -248,6 +261,18 @@ class TaskDispatcher:
             raise ValueError("Task instruction cannot be empty.")
         if target not in self.agents:
             raise ValueError(f"Unknown stub agent: {target!r}.")
+        if self.kill_switch.is_stopped:
+            self._audit(
+                agent="vision",
+                model=f"dispatcher-to-{target}",
+                result="blocked",
+                reason="Agent task was blocked because VISION is stopped.",
+            )
+            return self._blocked_result(
+                target,
+                instruction,
+                "VISION is stopped; say or type `resume`.",
+            )
         agent = self.agents[target]
         try:
             allowance = self.budget_guard.check_agent(
@@ -283,15 +308,47 @@ class TaskDispatcher:
             instruction=instruction.strip(),
             source="agent",
         )
-        self._audit(
-            agent="vision",
-            model=f"dispatcher-to-{target}",
-            result="success",
-            reason="Agent task dispatched; task content omitted.",
-        )
-        started = monotonic()
-        result = agent.run_task(task, timeout_seconds=allowance.max_time_seconds)
+        if not self.kill_switch.register_operation(
+            task.task_id,
+            f"task {task.task_id} for {target}",
+        ):
+            self._audit(
+                agent="vision",
+                model=f"dispatcher-to-{target}",
+                result="blocked",
+                reason="Agent task was not started because VISION is stopped.",
+            )
+            return self._blocked_result(
+                target,
+                instruction,
+                "VISION is stopped; say or type `resume`.",
+            )
+        try:
+            self._audit(
+                agent="vision",
+                model=f"dispatcher-to-{target}",
+                result="success",
+                reason="Agent task dispatched; task content omitted.",
+            )
+            started = monotonic()
+            result = agent.run_task(
+                task,
+                cancel_event=self.kill_switch.event,
+                timeout_seconds=allowance.max_time_seconds,
+            )
+        finally:
+            self.kill_switch.unregister_operation(task.task_id)
         elapsed = monotonic() - started
+        if self.kill_switch.event.is_set() and result.status != "cancelled":
+            result = ResultMessage(
+                result.task_id,
+                result.from_agent,
+                result.to_agent,
+                result.instruction,
+                result.source,
+                "cancelled",
+                error="Task cancelled by the kill switch.",
+            )
         if elapsed > allowance.max_time_seconds and result.status == "completed":
             result = ResultMessage(
                 result.task_id,
@@ -302,7 +359,11 @@ class TaskDispatcher:
                 "blocked",
                 error="Task exceeded the configured time limit.",
             )
-        audit_result = "success" if result.status == "completed" else "blocked"
+        audit_result = (
+            result.status
+            if result.status in {"completed", "cancelled"}
+            else "blocked"
+        )
         self._audit(
             agent=target,
             model=f"stub-{target}",
@@ -321,6 +382,19 @@ class TaskDispatcher:
             raise ValueError("Agent-to-agent messages must use configured stub agents.")
         if not instruction.strip():
             raise ValueError("Agent message cannot be empty.")
+        if self.kill_switch.is_stopped:
+            self._audit(
+                agent=from_agent,
+                model=f"stub-{from_agent}-to-{to_agent}",
+                result="blocked",
+                reason="Agent message was blocked because VISION is stopped.",
+            )
+            return self._blocked_agent_result(
+                from_agent,
+                to_agent,
+                instruction,
+                "VISION is stopped; say or type `resume`.",
+            )
         target = self.agents[to_agent]
         try:
             allowance = self.budget_guard.check_agent(
@@ -361,15 +435,48 @@ class TaskDispatcher:
             instruction=instruction.strip(),
             source="agent",
         )
-        self._audit(
-            agent=from_agent,
-            model=f"stub-{from_agent}-to-{to_agent}",
-            result="success",
-            reason="Agent-to-agent message sent; content omitted.",
-        )
-        started = monotonic()
-        result = target.run_task(task, timeout_seconds=allowance.max_time_seconds)
+        if not self.kill_switch.register_operation(
+            task.task_id,
+            f"agent message {task.task_id} from {from_agent} to {to_agent}",
+        ):
+            self._audit(
+                agent=from_agent,
+                model=f"stub-{from_agent}-to-{to_agent}",
+                result="blocked",
+                reason="Agent message was not started because VISION is stopped.",
+            )
+            return self._blocked_agent_result(
+                from_agent,
+                to_agent,
+                instruction,
+                "VISION is stopped; say or type `resume`.",
+            )
+        try:
+            self._audit(
+                agent=from_agent,
+                model=f"stub-{from_agent}-to-{to_agent}",
+                result="success",
+                reason="Agent-to-agent message sent; content omitted.",
+            )
+            started = monotonic()
+            result = target.run_task(
+                task,
+                cancel_event=self.kill_switch.event,
+                timeout_seconds=allowance.max_time_seconds,
+            )
+        finally:
+            self.kill_switch.unregister_operation(task.task_id)
         elapsed = monotonic() - started
+        if self.kill_switch.event.is_set() and result.status != "cancelled":
+            result = ResultMessage(
+                result.task_id,
+                result.from_agent,
+                result.to_agent,
+                result.instruction,
+                result.source,
+                "cancelled",
+                error="Task cancelled by the kill switch.",
+            )
         if elapsed > allowance.max_time_seconds and result.status == "completed":
             result = ResultMessage(
                 result.task_id,
@@ -383,7 +490,11 @@ class TaskDispatcher:
         self._audit(
             agent=to_agent,
             model=f"stub-{to_agent}",
-            result="success" if result.status == "completed" else "blocked",
+            result=(
+                result.status
+                if result.status in {"completed", "cancelled"}
+                else "blocked"
+            ),
             reason=f"Agent message returned status={result.status}; content omitted.",
         )
         return result

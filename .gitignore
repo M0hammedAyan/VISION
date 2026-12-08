@@ -10,6 +10,7 @@ data/*.db
 data/*.db-*
 data/*.lock
 data/vision_session.json
+data/vision_kill.json
 data/chroma/
 data/audit.jsonl
 data/voices/

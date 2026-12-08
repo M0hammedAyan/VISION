@@ -10,7 +10,8 @@ from typing import Callable, Literal, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from vision.audit import append_event
-from vision.gateway import GatewayError, call_model
+from vision.control import GLOBAL_KILL_SWITCH, KillSwitch
+from vision.gateway import GatewayCancelledError, GatewayError, call_model
 from vision.persona import load_vision_persona
 
 BriefingKind = Literal["tech", "market"]
@@ -69,14 +70,18 @@ class BriefingService:
         model_call: Callable = call_model,
         clock: Callable[[], datetime] | None = None,
         audit_fn: Callable = append_event,
+        kill_switch: KillSwitch | None = None,
     ) -> None:
         self.searcher = searcher or _ddgs_search
         self.model_call = model_call
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.audit_fn = audit_fn
+        self.kill_switch = kill_switch or GLOBAL_KILL_SWITCH
 
     def create(self, kind: BriefingKind) -> str:
         """Return a brief sourced summary, or raise an explicit error."""
+        if self.kill_switch.is_stopped:
+            raise BriefingError("VISION is stopped; say or type `resume`.")
         query = SEARCH_QUERIES[kind]
         try:
             results = self.searcher(query)
@@ -101,10 +106,22 @@ class BriefingService:
         )
         if not sources:
             raise BriefingError("Search returned no usable, attributable sources.")
+        if self.kill_switch.is_stopped:
+            raise BriefingError("VISION is stopped; the briefing was cancelled.")
 
         messages = self._build_messages(kind, sources)
         try:
-            response = self.model_call("local", messages, "vision")
+            if self.model_call is call_model:
+                response = self.model_call(
+                    "local",
+                    messages,
+                    "vision",
+                    kill_switch=self.kill_switch,
+                )
+            else:
+                response = self.model_call("local", messages, "vision")
+        except GatewayCancelledError:
+            raise
         except GatewayError as exc:
             self._audit(
                 action="daily_briefing_summary",

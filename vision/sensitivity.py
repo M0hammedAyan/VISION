@@ -10,7 +10,8 @@ from typing import Callable, Literal, Mapping
 import yaml
 
 from vision.audit import append_event
-from vision.gateway import GatewayError, call_model
+from vision.control import KillSwitch
+from vision.gateway import GatewayCancelledError, GatewayError, call_model
 from vision.messages import IncomingMessage
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -311,6 +312,7 @@ def classify_message(
     *,
     contacts_path: Path | str = CONTACTS_PATH,
     classifier_call: Callable = call_model,
+    kill_switch: KillSwitch | None = None,
 ) -> SensitivityDecision:
     """Classify locally with rules first and a fail-closed local model pass."""
     try:
@@ -356,7 +358,17 @@ def classify_message(
         },
     ]
     try:
-        response = classifier_call("local", prompt, "vision")
+        if classifier_call is call_model:
+            response = classifier_call(
+                "local",
+                prompt,
+                "vision",
+                kill_switch=kill_switch,
+            )
+        else:
+            response = classifier_call("local", prompt, "vision")
+    except GatewayCancelledError:
+        raise
     except (GatewayError, TimeoutError) as exc:
         reason = f"Local classifier failed ({type(exc).__name__}); kept on local route."
         _record_decision(

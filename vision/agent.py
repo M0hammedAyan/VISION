@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 from dataclasses import dataclass
 from typing import Callable, Protocol, Sequence
 
-from vision.gateway import call_model
+from vision.gateway import GatewayCancelledError, call_model
 from vision.dispatch import DispatchDenied, TaskDispatcher
 from vision.briefing import BriefingError, BriefingService, briefing_request
 from vision.audit import append_event
+from vision.control import GLOBAL_KILL_SWITCH, KillSwitch
 from vision.messages import IncomingMessage, is_user_source
 from vision.memory import MemoryAccessDenied, MemoryRecord
 from vision.budget import estimate_tokens
@@ -124,6 +126,7 @@ class VisionAgent:
         mode_controller: ModeController | None = None,
         dispatcher: TaskDispatcher | None = None,
         briefing_service: BriefingService | None = None,
+        kill_switch: KillSwitch | None = None,
         sensitivity_classifier: Callable[
             [IncomingMessage], SensitivityDecision
         ] = classify_message,
@@ -133,17 +136,44 @@ class VisionAgent:
         self.memory = memory
         self.history_token_budget = history_token_budget
         self.model_call = model_call
+        self.kill_switch = kill_switch or GLOBAL_KILL_SWITCH
         self.mode_controller = mode_controller or ModeController()
-        self.dispatcher = dispatcher or TaskDispatcher(memory)
-        self.briefing_service = briefing_service or BriefingService(
-            model_call=self.model_call
+        self.dispatcher = dispatcher or TaskDispatcher(
+            memory,
+            kill_switch=self.kill_switch,
         )
+        self.dispatcher.kill_switch = self.kill_switch
+        self.briefing_service = briefing_service or BriefingService(
+            model_call=self.model_call,
+            kill_switch=self.kill_switch,
+        )
+        self.briefing_service.kill_switch = self.kill_switch
         self.sensitivity_classifier = sensitivity_classifier
         self.history: list[HistoryTurn] = []
 
     def handle_message(self, message: IncomingMessage) -> AgentReply:
         """Handle a tagged message; only user sources may issue local commands."""
         normalized = message.content.strip()
+        kill_decision = self.kill_switch.handle_message(message)
+        if kill_decision.handled:
+            response = kill_decision.response or ""
+            self._append_history(message, response)
+            return AgentReply(response)
+        if is_user_source(message.source) and normalized.casefold() in EXIT_COMMANDS:
+            return AgentReply("Goodbye.", exit_requested=True)
+        if self.kill_switch.is_stopped:
+            append_event(
+                agent="vision",
+                action="kill_switch_blocked",
+                route="local",
+                model="global-control",
+                result="blocked",
+                reason=f"Blocked new work from source={message.source}.",
+            )
+            response = "VISION is stopped. Say or type `resume` before starting new work."
+            self._append_history(message, response)
+            return AgentReply(response)
+
         mode_decision = self.mode_controller.handle_message(message)
         if mode_decision.handled:
             response = mode_decision.response or ""
@@ -162,9 +192,6 @@ class VisionAgent:
                 reason=f"Blocked memory command from source={message.source}.",
             )
         if is_user_source(message.source):
-            if normalized.casefold() in EXIT_COMMANDS:
-                return AgentReply("Goodbye.", exit_requested=True)
-
             memory_reply = self._memory_command(message, normalized)
             if memory_reply is not None:
                 return memory_reply
@@ -176,6 +203,12 @@ class VisionAgent:
                 try:
                     self.mode_controller.require_task_support("briefing")
                     response = self.briefing_service.create(briefing_kind)
+                except GatewayCancelledError:
+                    response = self.kill_switch.stop_response(
+                        self.kill_switch.last_stopped
+                    )
+                    self._append_history(message, response)
+                    return AgentReply(response)
                 except ModeTaskUnsupported as exc:
                     response = str(exc)
                     self._append_history(message, response)
@@ -208,7 +241,7 @@ class VisionAgent:
                     )
                 except DispatchDenied as exc:
                     return AgentReply(str(exc))
-                response = result.result or result.error or "The task returned no result."
+                response = self._task_result_text(result)
                 self._append_history(message, response)
                 return AgentReply(response)
 
@@ -239,14 +272,45 @@ class VisionAgent:
                 message,
             )
 
-        sensitivity = self.sensitivity_classifier(message)
+        try:
+            if self.sensitivity_classifier is classify_message:
+                sensitivity = classify_message(
+                    message,
+                    kill_switch=self.kill_switch,
+                )
+            else:
+                sensitivity = self.sensitivity_classifier(message)
+        except GatewayCancelledError:
+            response = self.kill_switch.stop_response(self.kill_switch.last_stopped)
+            self._append_history(message, response)
+            return AgentReply(response)
         prepared = self._prepare_request(message, sensitivity)
-        result = self.model_call(prepared.route, prepared.messages, "vision")
+        try:
+            result = self._invoke_model(prepared.route, prepared.messages)
+        except GatewayCancelledError:
+            response = self.kill_switch.stop_response(self.kill_switch.last_stopped)
+            self._append_history(message, response)
+            return AgentReply(response)
         response = self._response_text(result)
         if prepared.redaction is not None:
             response = prepared.redaction.restore(response)
         self._append_history(message, response)
         return AgentReply(response, sensitivity=sensitivity)
+
+    def _invoke_model(self, route: str, messages: Sequence[dict]) -> dict:
+        if self.model_call is call_model:
+            return self.model_call(
+                route,
+                messages,
+                "vision",
+                kill_switch=self.kill_switch,
+            )
+        return self.model_call(route, messages, "vision")
+
+    def _task_result_text(self, result) -> str:
+        if getattr(result, "status", None) == "cancelled":
+            return self.kill_switch.stop_response(self.kill_switch.last_stopped)
+        return result.result or result.error or "The task returned no result."
 
     def _memory_command(
         self,
@@ -402,7 +466,7 @@ class VisionAgent:
             instruction,
             requester_source=message.source,
         )
-        response = result.result or result.error or "The task returned no result."
+        response = self._task_result_text(result)
         self._append_history(message, response)
         return AgentReply(response, speaker=target)
 
@@ -531,6 +595,7 @@ def run_chat(
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], None] = print,
     agent: VisionAgent | None = None,
+    hotkey_enabled: bool = True,
 ) -> None:
     """Run the interactive text loop; voice capture and playback are opt-in."""
     if agent is None:
@@ -538,23 +603,39 @@ def run_chat(
 
         agent = VisionAgent(MemoryStore())
 
+    hotkey = None
+    if hotkey_enabled and os.name == "nt" and isinstance(agent, VisionAgent):
+        from vision.hotkey import KillHotkeyListener
+
+        def report_hotkey_stop(message: str) -> None:
+            output_fn(f"VISION> {message}")
+            if voice_enabled:
+                speak("vision", message)
+
+        hotkey = KillHotkeyListener(agent.kill_switch, report_hotkey_stop)
+        hotkey.start()
+
     output_fn("VISION ready. Type /exit to quit.")
-    while True:
-        if voice_enabled:
-            content = listen(agent="vision")
-            source = "user_voice"
-        else:
-            content = input_fn("You> ")
-            source = "user_text"
-        if not content.strip():
-            continue
-        message = IncomingMessage(content, source)
-        reply = agent.handle_message(message)
-        output_fn(f"{reply.speaker.upper()}> {reply.text}")
-        if voice_enabled and not reply.exit_requested:
-            speak(reply.speaker, reply.text)
-        if reply.exit_requested:
-            return
+    try:
+        while True:
+            if voice_enabled:
+                content = listen(agent="vision")
+                source = "user_voice"
+            else:
+                content = input_fn("You> ")
+                source = "user_text"
+            if not content.strip():
+                continue
+            message = IncomingMessage(content, source)
+            reply = agent.handle_message(message)
+            output_fn(f"{reply.speaker.upper()}> {reply.text}")
+            if voice_enabled and not reply.exit_requested:
+                speak(reply.speaker, reply.text)
+            if reply.exit_requested:
+                return
+    finally:
+        if hotkey is not None:
+            hotkey.stop()
 
 
 def main(argv: list[str] | None = None) -> int:
