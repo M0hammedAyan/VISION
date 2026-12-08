@@ -13,7 +13,7 @@ VISION is a personal multi-agent AI that runs on my Windows 11 laptop (RTX 3050 
 ## The agents (final roles)
 - VISION: orchestrator. Plans, delegates, reports to me, gives my daily briefings and news himself, reads every agent's memory.
 - JARVIS: security checker. Checks my system, all agents and the code we build; tracks every agent and records why one fails; verifies ULTRON's code before release. Independent from ULTRON.
-- FRIDAY: operator. Messaging, scheduling and my research, in the background.
+- FRIDAY: operator. Messaging, scheduling and my research, in the background. FRIDAY is one logical agent available on the PC and mobile phone. When the phone is connected to the PC over an authenticated Wi-Fi or Bluetooth peer link, FRIDAY can ask VISION or a PC-side agent to find a requested file in an authorized shared folder and return it to the phone. The connection alone never grants file access or bypasses approvals; every transfer is user-authorized and audited without logging file contents or secrets.
 - EDITH: eyes. Screen, camera, live web search on screen, opens and works in apps. On demand only, never always watching.
 - DUM-E: maintenance. Files, folders, search, copy, automation, create and delete.
 - U: creative engineer. Images, video, slide visuals, design assets.
