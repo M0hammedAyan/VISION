@@ -52,6 +52,9 @@ class GatewayAuditTests(unittest.TestCase):
 
         self.assertEqual(result["choices"][0]["message"]["content"], "OK")
         self.assertEqual(post.call_args.kwargs["json"]["model"], "cloud")
+        self.assertNotIn(
+            "reasoning_effort", post.call_args.kwargs["json"]
+        )
         audit.assert_called_once()
         self.assertEqual(audit.call_args.kwargs["cost"], 0.001)
         self.assertEqual(audit.call_args.kwargs["tokens_in"], 7)
@@ -72,9 +75,16 @@ class GatewayAuditTests(unittest.TestCase):
                 with patch("vision.gateway.BudgetGuard") as budget_class:
                     budget_class.return_value.check.return_value = local_allowance
                     budget_class.return_value.check_agent.return_value = self.agent_allowance
-                    with patch("vision.gateway._cancellable_post", return_value=self.response):
+                    with patch(
+                        "vision.gateway._cancellable_post",
+                        return_value=self.response,
+                    ) as post:
                         with patch("vision.gateway.append_event") as audit:
                             call_model("local", [{"role": "user", "content": "Hello"}], "u")
+        self.assertEqual(
+            post.call_args.kwargs["json"]["reasoning_effort"],
+            "none",
+        )
         self.assertEqual(audit.call_args.kwargs["cost"], 0.0)
         self.assertEqual(audit.call_args.kwargs["route"], "local")
 
@@ -107,6 +117,12 @@ class GatewayAuditTests(unittest.TestCase):
             configured_models["nemotron"],
             "openrouter/nvidia/nemotron-3.5-super-vl:free",
         )
+        local_params = next(
+            route["litellm_params"]
+            for route in config["model_list"]
+            if route["model_name"] == "local"
+        )
+        self.assertEqual(local_params["reasoning_effort"], "none")
         self.assertEqual(
             config["litellm_settings"]["fallbacks"],
             [{"cloud": ["local"]}, {"nemotron": ["local"]}],

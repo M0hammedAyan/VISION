@@ -240,16 +240,20 @@ def _call_model_locked(
         )
         raise GatewayError("LITELLM_MASTER_KEY is not available in Credential Manager.")
 
+    request_payload: dict[str, Any] = {
+        "model": route,
+        "messages": [dict(message) for message in messages],
+        "metadata": {"agent": agent},
+        "max_tokens": allowance.max_output_tokens,
+    }
+    if allowance.provider == "ollama":
+        request_payload["reasoning_effort"] = "none"
+
     try:
         response = _cancellable_post(
             url=GATEWAY_URL,
             headers={"Authorization": f"Bearer {gateway_key}"},
-            json={
-                "model": route,
-                "messages": [dict(message) for message in messages],
-                "metadata": {"agent": agent},
-                "max_tokens": allowance.max_output_tokens,
-            },
+            json=request_payload,
             timeout=agent_allowance.max_time_seconds,
             cancel_event=cancel_event,
         )

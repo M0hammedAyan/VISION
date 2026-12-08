@@ -10,6 +10,7 @@ from typing import Callable, Protocol, Sequence
 
 from vision.gateway import GatewayCancelledError, GatewayError, call_model
 from vision.dispatch import DispatchDenied, TaskDispatcher
+from vision.budget import BudgetError
 from vision.briefing import BriefingError, BriefingService, briefing_request
 from vision.audit import append_event
 from vision.control import GLOBAL_KILL_SWITCH, KillSwitch
@@ -583,9 +584,9 @@ class VisionAgent:
         try:
             text = result["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
-            raise RuntimeError("The local model returned an invalid response.") from exc
+            raise GatewayError("The model returned an invalid response.") from exc
         if not isinstance(text, str) or not text.strip():
-            raise RuntimeError("The local model returned an empty response.")
+            raise GatewayError("The model returned an empty response.")
         return text.strip()
 
 
@@ -637,7 +638,7 @@ def run_chat(
                 else:
                     response = "VISION stopped the current model request."
                 reply = AgentReply(response)
-            except GatewayError as exc:
+            except (GatewayError, BudgetError) as exc:
                 append_event(
                     agent="vision",
                     action="gateway_error",
@@ -645,12 +646,12 @@ def run_chat(
                     model="litellm-proxy",
                     result="error",
                     reason=(
-                        f"Gateway request failed ({type(exc).__name__}); "
+                        f"Model request or response failed ({type(exc).__name__}); "
                         "message content omitted."
                     ),
                 )
                 reply = AgentReply(
-                    "The model gateway is unavailable. Check it and try again."
+                    "The model returned an error. Check it and try again."
                 )
             output_fn(f"{reply.speaker.upper()}> {reply.text}")
             if voice_enabled and not reply.exit_requested:

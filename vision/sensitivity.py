@@ -10,6 +10,7 @@ from typing import Callable, Literal, Mapping
 import yaml
 
 from vision.audit import append_event
+from vision.budget import BudgetError
 from vision.control import KillSwitch
 from vision.gateway import GatewayCancelledError, GatewayError, call_model
 from vision.messages import IncomingMessage
@@ -369,7 +370,7 @@ def classify_message(
             response = classifier_call("local", prompt, "vision")
     except GatewayCancelledError:
         raise
-    except (GatewayError, TimeoutError) as exc:
+    except (BudgetError, GatewayError, TimeoutError) as exc:
         reason = f"Local classifier failed ({type(exc).__name__}); kept on local route."
         _record_decision(
             label="sensitive",

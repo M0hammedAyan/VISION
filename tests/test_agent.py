@@ -11,6 +11,7 @@ from vision.agent import (
     estimate_tokens,
     run_chat,
 )
+from vision.budget import BudgetExceededError
 from vision.gateway import GatewayError
 from vision.messages import IncomingMessage
 from vision.mode import ModeController
@@ -227,13 +228,53 @@ class VisionAgentTests(unittest.TestCase):
                 agent=self.agent,
             )
 
-        self.assertTrue(
-            any("gateway is unavailable" in line for line in output)
-        )
+        self.assertTrue(any("model returned an error" in line for line in output))
         self.assertEqual(output[-1], "VISION> Goodbye.")
         self.assertEqual(audit.call_args.kwargs["action"], "gateway_error")
         self.assertNotIn("private question", audit.call_args.kwargs["reason"])
         self.assertNotIn("secret-key", audit.call_args.kwargs["reason"])
+
+    def test_empty_model_reply_is_audited_and_chat_continues(self):
+        self.model_call.side_effect = [
+            completion(""),
+            completion("The next reply works."),
+        ]
+        inputs = iter(["hello", "try again", "/exit"])
+        output = []
+
+        with patch("vision.agent.append_event") as audit:
+            run_chat(
+                input_fn=lambda _prompt: next(inputs),
+                output_fn=output.append,
+                agent=self.agent,
+            )
+
+        self.assertTrue(any("model returned an error" in line for line in output))
+        self.assertIn("VISION> The next reply works.", output)
+        self.assertEqual(output[-1], "VISION> Goodbye.")
+        self.assertEqual(audit.call_args.kwargs["action"], "gateway_error")
+        self.assertNotIn("hello", audit.call_args.kwargs["reason"])
+        self.assertNotIn("try again", audit.call_args.kwargs["reason"])
+
+    def test_budget_error_is_audited_and_chat_continues(self):
+        self.model_call.side_effect = [
+            BudgetExceededError("private prompt and secret detail"),
+            completion("Recovered after the budget error."),
+        ]
+        inputs = iter(["hello", "try again", "/exit"])
+        output = []
+
+        with patch("vision.agent.append_event") as audit:
+            run_chat(
+                input_fn=lambda _prompt: next(inputs),
+                output_fn=output.append,
+                agent=self.agent,
+            )
+
+        self.assertTrue(any("model returned an error" in line for line in output))
+        self.assertIn("VISION> Recovered after the budget error.", output)
+        self.assertNotIn("private prompt", audit.call_args.kwargs["reason"])
+        self.assertNotIn("secret detail", audit.call_args.kwargs["reason"])
 
     def test_user_mode_command_is_confirmed_without_a_model_call(self):
         with TemporaryDirectory() as directory:

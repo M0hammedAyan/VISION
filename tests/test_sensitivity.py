@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from vision.budget import BudgetExceededError
 from vision.messages import IncomingMessage
 from vision.sensitivity import (
     classify_message,
@@ -123,6 +124,67 @@ class SensitivityRuleTests(unittest.TestCase):
         self.assertTrue(decision.fail_closed)
         self.assertEqual(decision.route, "local")
         self.assertEqual(audit.call_args.kwargs["result"], "blocked")
+
+    def test_empty_classifier_content_is_unsure_and_fails_closed(self):
+        classifier = Mock(
+            return_value={"choices": [{"message": {"content": ""}}]}
+        )
+        with patch("vision.sensitivity.append_event") as audit:
+            decision = classify_message(
+                IncomingMessage("An ambiguous request", "user_text"),
+                contacts_path=self.contacts_path,
+                classifier_call=classifier,
+            )
+
+        self.assertEqual(decision.label, "sensitive")
+        self.assertEqual(decision.route, "local")
+        self.assertTrue(decision.fail_closed)
+        self.assertEqual(audit.call_args.kwargs["result"], "blocked")
+
+    def test_reasoning_only_classifier_content_is_unsure_and_fails_closed(self):
+        classifier = Mock(
+            return_value={
+                "choices": [
+                    {
+                        "message": {
+                            "content": "",
+                            "reasoning_content": "This looks public.",
+                        }
+                    }
+                ]
+            }
+        )
+        with patch("vision.sensitivity.append_event") as audit:
+            decision = classify_message(
+                IncomingMessage("Another ambiguous request", "user_text"),
+                contacts_path=self.contacts_path,
+                classifier_call=classifier,
+            )
+
+        self.assertEqual(decision.label, "sensitive")
+        self.assertEqual(decision.route, "local")
+        self.assertTrue(decision.fail_closed)
+        self.assertEqual(audit.call_args.kwargs["result"], "blocked")
+
+    def test_classifier_budget_error_fails_closed_without_crashing(self):
+        classifier = Mock(
+            side_effect=BudgetExceededError("input text must not be logged")
+        )
+        with patch("vision.sensitivity.append_event") as audit:
+            decision = classify_message(
+                IncomingMessage("An ambiguous request", "user_text"),
+                contacts_path=self.contacts_path,
+                classifier_call=classifier,
+            )
+
+        self.assertEqual(decision.label, "sensitive")
+        self.assertEqual(decision.route, "local")
+        self.assertTrue(decision.fail_closed)
+        self.assertEqual(audit.call_args.kwargs["result"], "error")
+        self.assertNotIn(
+            "input text must not be logged",
+            audit.call_args.kwargs["reason"],
+        )
 
     def test_classifier_timeout_fails_closed_to_local(self):
         classifier = Mock(side_effect=TimeoutError)

@@ -77,8 +77,40 @@ def _request_accepted(
     except (httpx.RequestError, ValueError) as exc:
         return False, type(exc).__name__
     if response.is_success:
+        if json is not None and "messages" in json:
+            try:
+                body = response.json()
+            except (TypeError, ValueError):
+                return False, "invalid completion response (finish_reason=unknown)"
+            choices = body.get("choices") if isinstance(body, dict) else None
+            choice = choices[0] if isinstance(choices, list) and choices else {}
+            message = choice.get("message") if isinstance(choice, dict) else None
+            content = message.get("content") if isinstance(message, dict) else None
+            if _has_visible_content(content):
+                return True, ""
+            finish_reason = (
+                choice.get("finish_reason")
+                if isinstance(choice, dict)
+                else None
+            )
+            if not isinstance(finish_reason, str) or not finish_reason.strip():
+                finish_reason = "unknown"
+            return False, f"empty response (finish_reason={finish_reason})"
         return True, ""
     return False, f"HTTP {response.status_code}"
+
+
+def _has_visible_content(content: object) -> bool:
+    if isinstance(content, str):
+        return bool(content.strip())
+    if isinstance(content, list):
+        return any(
+            isinstance(part, dict)
+            and isinstance(part.get("text"), str)
+            and part["text"].strip()
+            for part in content
+        )
+    return False
 
 
 def _report(result: CheckResult, output: TextIO) -> None:

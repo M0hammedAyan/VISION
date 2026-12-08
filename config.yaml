@@ -14,6 +14,7 @@ model_list:
       model: ollama_chat/qwen3.5:4b-q4_K_M
       api_base: http://localhost:11434
       num_ctx: 8192
+      reasoning_effort: none
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

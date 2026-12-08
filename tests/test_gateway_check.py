@@ -6,10 +6,22 @@ from vision.gateway_check import run_checks
 from vision.secrets import SecretStoreError
 
 
-def response(status_code=200):
+def response(
+    status_code=200,
+    *,
+    content="OK",
+    reasoning_content=None,
+    finish_reason="stop",
+):
     result = Mock()
     result.status_code = status_code
     result.is_success = 200 <= status_code < 300
+    message = {"content": content}
+    if reasoning_content is not None:
+        message["reasoning_content"] = reasoning_content
+    result.json.return_value = {
+        "choices": [{"message": message, "finish_reason": finish_reason}]
+    }
     return result
 
 
@@ -101,6 +113,35 @@ class GatewayCheckTests(unittest.TestCase):
             "Fix: python -m vision.gateway_check",
             report,
         )
+        self.assertNotIn("secret-value", report)
+
+    def test_empty_or_reasoning_only_replies_fail_every_model_route(self):
+        output = io.StringIO()
+
+        result = run_checks(
+            output=output,
+            port_probe=lambda: True,
+            secret_getter=lambda _name: "secret-value",
+            get_request=Mock(return_value=response()),
+            post_request=Mock(
+                return_value=response(
+                    content="",
+                    reasoning_content="unshown reasoning",
+                    finish_reason="length",
+                )
+            ),
+        )
+
+        report = output.getvalue()
+        self.assertEqual(result, 1)
+        for check_name in (
+            "tiny request on local route",
+            "tiny request on cloud route cloud",
+            "tiny request on cloud route nemotron",
+        ):
+            self.assertIn(f"FAIL {check_name}", report)
+        self.assertEqual(report.count("finish_reason=length"), 3)
+        self.assertNotIn("unshown reasoning", report)
         self.assertNotIn("secret-value", report)
 
     def test_credential_store_error_does_not_expose_exception_details(self):
