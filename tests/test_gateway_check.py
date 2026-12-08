@@ -1,0 +1,126 @@
+import io
+import unittest
+from unittest.mock import Mock
+
+from vision.gateway_check import run_checks
+from vision.secrets import SecretStoreError
+
+
+def response(status_code=200):
+    result = Mock()
+    result.status_code = status_code
+    result.is_success = 200 <= status_code < 300
+    return result
+
+
+class GatewayCheckTests(unittest.TestCase):
+    def test_all_gateway_and_route_checks_pass_without_printing_secrets(self):
+        secrets = {
+            "LITELLM_MASTER_KEY": "master-secret-value",
+            "OPENROUTER_API_KEY": "provider-secret-value",
+        }
+        output = io.StringIO()
+        get_request = Mock(return_value=response())
+        post_request = Mock(return_value=response())
+
+        result = run_checks(
+            output=output,
+            port_probe=lambda: True,
+            secret_getter=secrets.get,
+            get_request=get_request,
+            post_request=post_request,
+        )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(get_request.call_count, 1)
+        self.assertEqual(post_request.call_count, 3)
+        route_names = {
+            call.kwargs["json"]["model"]
+            for call in post_request.call_args_list
+        }
+        self.assertEqual(route_names, {"local", "cloud", "nemotron"})
+        self.assertEqual(output.getvalue().count("PASS "), 7)
+        self.assertNotIn("master-secret-value", output.getvalue())
+        self.assertNotIn("provider-secret-value", output.getvalue())
+
+    def test_missing_gateway_and_credentials_print_safe_fix_commands(self):
+        output = io.StringIO()
+        get_request = Mock()
+        post_request = Mock()
+
+        result = run_checks(
+            output=output,
+            port_probe=lambda: False,
+            secret_getter=lambda _name: None,
+            get_request=get_request,
+            post_request=post_request,
+        )
+
+        report = output.getvalue()
+        self.assertEqual(result, 1)
+        self.assertIn("FAIL gateway reachable", report)
+        self.assertIn(r".\scripts\start_gateway.ps1", report)
+        self.assertIn("python -m vision.secrets_cli set LITELLM_MASTER_KEY", report)
+        self.assertIn("python -m vision.secrets_cli set OPENROUTER_API_KEY", report)
+        self.assertIn("FAIL authenticated request accepted", report)
+        self.assertIn("FAIL tiny request on local route", report)
+        self.assertIn("FAIL tiny request on cloud route cloud", report)
+        self.assertIn("FAIL tiny request on cloud route nemotron", report)
+        get_request.assert_not_called()
+        post_request.assert_not_called()
+
+    def test_route_failures_report_likely_causes_and_fixes(self):
+        output = io.StringIO()
+        route_responses = {
+            "local": response(502),
+            "cloud": response(429),
+            "nemotron": response(503),
+        }
+
+        def fake_post(_url, *, json, **_kwargs):
+            return route_responses[json["model"]]
+
+        result = run_checks(
+            output=output,
+            port_probe=lambda: True,
+            secret_getter=lambda _name: "secret-value",
+            get_request=Mock(return_value=response()),
+            post_request=fake_post,
+        )
+
+        report = output.getvalue()
+        self.assertEqual(result, 1)
+        self.assertIn("Ollama local route (HTTP 502)", report)
+        self.assertIn("ollama pull qwen3.5:4b-q4_K_M; ollama serve", report)
+        self.assertIn(
+            "OpenRouter rate-limited or temporarily unavailable for route cloud "
+            "(HTTP 429)",
+            report,
+        )
+        self.assertIn(
+            "Fix: python -m vision.gateway_check",
+            report,
+        )
+        self.assertNotIn("secret-value", report)
+
+    def test_credential_store_error_does_not_expose_exception_details(self):
+        output = io.StringIO()
+
+        def inaccessible_store(name):
+            raise SecretStoreError(f"credential {name}: secret-value")
+
+        result = run_checks(
+            output=output,
+            port_probe=lambda: True,
+            secret_getter=inaccessible_store,
+            get_request=Mock(),
+            post_request=Mock(),
+        )
+
+        self.assertEqual(result, 1)
+        self.assertIn("Credential Manager could not be read", output.getvalue())
+        self.assertNotIn("secret-value", output.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,328 @@
+"""Diagnose local LiteLLM gateway and configured model routes."""
+
+from __future__ import annotations
+
+import socket
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, TextIO
+
+import httpx
+import yaml
+
+from vision.constants import GATEWAY_HOST, GATEWAY_PORT
+from vision.secrets import SecretStoreError, get_secret
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+CONFIG_FILE = PROJECT_ROOT / "config.yaml"
+BASE_URL = f"http://{GATEWAY_HOST}:{GATEWAY_PORT}"
+COMPLETIONS_URL = f"{BASE_URL}/v1/chat/completions"
+SET_MASTER_KEY = "python -m vision.secrets_cli set LITELLM_MASTER_KEY"
+SET_OPENROUTER_KEY = "python -m vision.secrets_cli set OPENROUTER_API_KEY"
+START_GATEWAY = r".\scripts\start_gateway.ps1"
+LOCAL_MODEL_FIX = "ollama pull qwen3.5:4b-q4_K_M"
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    name: str
+    passed: bool
+    cause: str = ""
+    fix: str = ""
+
+
+def _configured_cloud_routes() -> tuple[str, ...]:
+    with CONFIG_FILE.open("r", encoding="utf-8") as config_file:
+        config = yaml.safe_load(config_file)
+    if not isinstance(config, dict) or not isinstance(config.get("model_list"), list):
+        raise ValueError(f"Invalid model_list in {CONFIG_FILE}.")
+
+    routes = []
+    for model in config["model_list"]:
+        if not isinstance(model, dict):
+            continue
+        route_name = model.get("model_name")
+        params = model.get("litellm_params")
+        provider_model = params.get("model") if isinstance(params, dict) else None
+        if (
+            isinstance(route_name, str)
+            and isinstance(provider_model, str)
+            and provider_model.startswith("openrouter/")
+        ):
+            routes.append(route_name)
+    return tuple(routes)
+
+
+def _port_reachable() -> bool:
+    with socket.create_connection(
+        (GATEWAY_HOST, GATEWAY_PORT),
+        timeout=2,
+    ):
+        return True
+
+
+def _request_accepted(
+    method: Callable,
+    url: str,
+    *,
+    headers: dict[str, str],
+    json: dict | None = None,
+) -> tuple[bool, str]:
+    request_options: dict[str, object] = {"headers": headers, "timeout": 25}
+    if json is not None:
+        request_options["json"] = json
+    try:
+        response = method(url, **request_options)
+    except (httpx.RequestError, ValueError) as exc:
+        return False, type(exc).__name__
+    if response.is_success:
+        return True, ""
+    return False, f"HTTP {response.status_code}"
+
+
+def _report(result: CheckResult, output: TextIO) -> None:
+    if result.passed:
+        print(f"PASS {result.name}", file=output)
+    else:
+        print(
+            f"FAIL {result.name} — likely cause: {result.cause}\n"
+            f"  Fix: {result.fix}",
+            file=output,
+        )
+
+
+def run_checks(
+    *,
+    output: TextIO | None = None,
+    port_probe: Callable[[], bool] | None = None,
+    secret_getter: Callable[[str], str | None] | None = None,
+    get_request: Callable | None = None,
+    post_request: Callable | None = None,
+) -> int:
+    """Run non-secret-printing reachability, authentication, and route checks."""
+    output = output or sys.stdout
+    port_probe = port_probe or _port_reachable
+    secret_getter = secret_getter or get_secret
+    get_request = get_request or httpx.get
+    post_request = post_request or httpx.post
+    results: list[CheckResult] = []
+
+    try:
+        reachable = port_probe()
+    except OSError:
+        reachable = False
+    results.append(
+        CheckResult(
+            "gateway reachable on configured port "
+            f"{GATEWAY_HOST}:{GATEWAY_PORT}",
+            reachable,
+            "LiteLLM is not listening on its configured address.",
+            START_GATEWAY,
+        )
+    )
+
+    secret_store_error = False
+
+    def read_secret(name: str) -> str | None:
+        nonlocal secret_store_error
+        try:
+            return secret_getter(name)
+        except SecretStoreError:
+            secret_store_error = True
+            return None
+
+    master_key = read_secret("LITELLM_MASTER_KEY")
+    master_key_present = bool(master_key)
+    master_fix = f"{SET_MASTER_KEY}; {START_GATEWAY}"
+    if secret_store_error:
+        master_cause = "Credential Manager could not be read."
+    else:
+        master_cause = "LITELLM_MASTER_KEY is not available."
+    results.append(
+        CheckResult(
+            "LITELLM_MASTER_KEY present",
+            master_key_present,
+            master_cause,
+            master_fix,
+        )
+    )
+
+    if not reachable:
+        results.append(
+            CheckResult(
+                "authenticated request accepted",
+                False,
+                "The gateway is unreachable, so authentication was not attempted.",
+                START_GATEWAY,
+            )
+        )
+    elif not master_key_present:
+        results.append(
+            CheckResult(
+                "authenticated request accepted",
+                False,
+                "No master key is available to authenticate the request.",
+                master_fix,
+            )
+        )
+    else:
+        accepted, detail = _request_accepted(
+            get_request,
+            f"{BASE_URL}/v1/models",
+            headers={"Authorization": f"Bearer {master_key}"},
+        )
+        results.append(
+            CheckResult(
+                "authenticated request accepted",
+                accepted,
+                (
+                    "The gateway rejected the master key or its auth configuration "
+                    f"({detail})."
+                    if not accepted
+                    else ""
+                ),
+                f"{SET_MASTER_KEY}; {START_GATEWAY}",
+            )
+        )
+
+    openrouter_key = read_secret("OPENROUTER_API_KEY")
+    openrouter_key_present = bool(openrouter_key)
+    openrouter_cause = (
+        "Credential Manager could not be read."
+        if secret_store_error
+        else "OPENROUTER_API_KEY is not available."
+    )
+    results.append(
+        CheckResult(
+            "OPENROUTER_API_KEY present",
+            openrouter_key_present,
+            openrouter_cause,
+            f"{SET_OPENROUTER_KEY}; {START_GATEWAY}",
+        )
+    )
+
+    if not reachable:
+        local_ok = False
+        local_detail = "gateway prerequisite failed"
+    elif not master_key_present:
+        local_ok = False
+        local_detail = "master-key prerequisite failed"
+    else:
+        local_ok, local_detail = _request_accepted(
+            post_request,
+            COMPLETIONS_URL,
+            headers={"Authorization": f"Bearer {master_key}"},
+            json={
+                "model": "local",
+                "messages": [{"role": "user", "content": "Reply OK."}],
+                "max_tokens": 4,
+            },
+        )
+    if local_ok:
+        local_cause = ""
+        local_fix = ""
+    elif not reachable:
+        local_cause = "The gateway is unreachable; the local request was skipped."
+        local_fix = START_GATEWAY
+    elif not master_key_present or local_detail in {"HTTP 401", "HTTP 403"}:
+        local_cause = "The gateway master key is missing or was rejected."
+        local_fix = f"{SET_MASTER_KEY}; {START_GATEWAY}"
+    else:
+        local_cause = (
+            "The proxy could not complete its Ollama local route "
+            f"({local_detail})."
+        )
+        local_fix = f"{LOCAL_MODEL_FIX}; ollama serve"
+    results.append(
+        CheckResult(
+            "tiny request on local route",
+            local_ok,
+            local_cause,
+            local_fix,
+        )
+    )
+
+    try:
+        cloud_routes = _configured_cloud_routes()
+    except (OSError, ValueError, yaml.YAMLError):
+        cloud_routes = ()
+        results.append(
+            CheckResult(
+                "cloud routes available in config",
+                False,
+                "The LiteLLM model configuration could not be read.",
+                "code config.yaml",
+            )
+        )
+
+    for route in cloud_routes:
+        if not reachable:
+            route_ok = False
+            route_detail = "gateway prerequisite failed"
+        elif not master_key_present:
+            route_ok = False
+            route_detail = "master-key prerequisite failed"
+        elif not openrouter_key_present:
+            route_ok = False
+            route_detail = "OpenRouter-key prerequisite failed"
+        else:
+            route_ok, route_detail = _request_accepted(
+                post_request,
+                COMPLETIONS_URL,
+                headers={"Authorization": f"Bearer {master_key}"},
+                json={
+                    "model": route,
+                    "messages": [{"role": "user", "content": "Reply OK."}],
+                    "max_tokens": 4,
+                },
+            )
+        if route_ok:
+            route_cause = ""
+            route_fix = ""
+        elif not reachable:
+            route_cause = "The gateway is unreachable; the cloud request was skipped."
+            route_fix = START_GATEWAY
+        elif not master_key_present or route_detail in {"HTTP 401", "HTTP 403"}:
+            route_cause = "The gateway master key is missing or was rejected."
+            route_fix = f"{SET_MASTER_KEY}; {START_GATEWAY}"
+        elif not openrouter_key_present:
+            route_cause = "OPENROUTER_API_KEY is not available."
+            route_fix = f"{SET_OPENROUTER_KEY}; {START_GATEWAY}"
+        elif route_detail.startswith(("HTTP 429", "HTTP 5")) or route_detail in {
+            "ConnectError",
+            "ConnectTimeout",
+            "ReadTimeout",
+            "TimeoutException",
+        }:
+            route_cause = (
+                f"OpenRouter rate-limited or temporarily unavailable for "
+                f"route {route} ({route_detail})."
+            )
+            route_fix = "python -m vision.gateway_check"
+        else:
+            route_cause = (
+                f"OpenRouter rejected or could not complete route {route} "
+                f"({route_detail})."
+            )
+            route_fix = f"{SET_OPENROUTER_KEY}; {START_GATEWAY}"
+        results.append(
+            CheckResult(
+                f"tiny request on cloud route {route}",
+                route_ok,
+                route_cause,
+                route_fix,
+            )
+        )
+
+    for result in results:
+        _report(result, output)
+    return 0 if all(result.passed for result in results) else 1
+
+
+def main() -> int:
+    return run_checks()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Protocol, Sequence
 
-from vision.gateway import GatewayCancelledError, call_model
+from vision.gateway import GatewayCancelledError, GatewayError, call_model
 from vision.dispatch import DispatchDenied, TaskDispatcher
 from vision.briefing import BriefingError, BriefingService, briefing_request
 from vision.audit import append_event
@@ -627,7 +627,31 @@ def run_chat(
             if not content.strip():
                 continue
             message = IncomingMessage(content, source)
-            reply = agent.handle_message(message)
+            try:
+                reply = agent.handle_message(message)
+            except GatewayCancelledError:
+                if isinstance(agent, VisionAgent):
+                    response = agent.kill_switch.stop_response(
+                        agent.kill_switch.last_stopped
+                    )
+                else:
+                    response = "VISION stopped the current model request."
+                reply = AgentReply(response)
+            except GatewayError as exc:
+                append_event(
+                    agent="vision",
+                    action="gateway_error",
+                    route="local",
+                    model="litellm-proxy",
+                    result="error",
+                    reason=(
+                        f"Gateway request failed ({type(exc).__name__}); "
+                        "message content omitted."
+                    ),
+                )
+                reply = AgentReply(
+                    "The model gateway is unavailable. Check it and try again."
+                )
             output_fn(f"{reply.speaker.upper()}> {reply.text}")
             if voice_enabled and not reply.exit_requested:
                 speak(reply.speaker, reply.text)

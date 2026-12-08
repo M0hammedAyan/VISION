@@ -11,6 +11,7 @@ from vision.agent import (
     estimate_tokens,
     run_chat,
 )
+from vision.gateway import GatewayError
 from vision.messages import IncomingMessage
 from vision.mode import ModeController
 from vision.persona import load_vision_persona
@@ -211,6 +212,28 @@ class VisionAgentTests(unittest.TestCase):
         listen.assert_called_once_with(agent="vision")
         message = interactive_agent.handle_message.call_args.args[0]
         self.assertEqual(message.source, "user_voice")
+
+    def test_gateway_failure_is_audited_and_chat_continues(self):
+        self.model_call.side_effect = GatewayError(
+            "secret-key and original user message"
+        )
+        inputs = iter(["my private question", "/exit"])
+        output = []
+
+        with patch("vision.agent.append_event") as audit:
+            run_chat(
+                input_fn=lambda _prompt: next(inputs),
+                output_fn=output.append,
+                agent=self.agent,
+            )
+
+        self.assertTrue(
+            any("gateway is unavailable" in line for line in output)
+        )
+        self.assertEqual(output[-1], "VISION> Goodbye.")
+        self.assertEqual(audit.call_args.kwargs["action"], "gateway_error")
+        self.assertNotIn("private question", audit.call_args.kwargs["reason"])
+        self.assertNotIn("secret-key", audit.call_args.kwargs["reason"])
 
     def test_user_mode_command_is_confirmed_without_a_model_call(self):
         with TemporaryDirectory() as directory:

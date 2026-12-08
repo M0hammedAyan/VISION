@@ -34,12 +34,15 @@ class GatewayServerStartupTests(unittest.TestCase):
         self.executable_patch = patch(
             "vision.gateway_server.LITELLM_EXECUTABLE", self.executable
         )
+        self.project_patch = patch("vision.gateway_server.PROJECT_ROOT", root)
         self.config_patch = patch("vision.gateway_server.CONFIG_FILE", self.config)
         self.secrets_patch = patch("vision.gateway_server.load_runtime_secrets")
         self.executable_patch.start()
+        self.project_patch.start()
         self.config_patch.start()
-        self.secrets_patch.start()
+        self.load_secrets = self.secrets_patch.start()
         self.addCleanup(self.executable_patch.stop)
+        self.addCleanup(self.project_patch.stop)
         self.addCleanup(self.config_patch.stop)
         self.addCleanup(self.secrets_patch.stop)
 
@@ -60,6 +63,9 @@ class GatewayServerStartupTests(unittest.TestCase):
         self.assertEqual(runtime_environment["DISABLE_ADMIN_UI"], "false")
         self.assertEqual(runtime_environment["DATABASE_URL"], "postgres-secret")
         self.assertEqual(runtime_environment["LITELLM_SALT_KEY"], "salt-secret")
+        self.load_secrets.assert_called_once_with(
+            required=("LITELLM_MASTER_KEY",)
+        )
 
     def test_neither_database_credential_disables_database_and_admin_ui(self):
         environment = {
@@ -90,6 +96,9 @@ class GatewayServerStartupTests(unittest.TestCase):
         self.assertNotIn("store_model_in_db", general_settings)
         self.assertEqual(observed_config["admin_ui"], "true")
         self.assertFalse(observed_config["path"].exists())
+        self.load_secrets.assert_called_once_with(
+            required=("LITELLM_MASTER_KEY",)
+        )
 
     def test_partial_database_credentials_stop_and_name_missing_secret(self):
         cases = (
@@ -105,9 +114,11 @@ class GatewayServerStartupTests(unittest.TestCase):
                         with self.assertRaisesRegex(
                             SecretStoreError,
                             rf"Missing {missing}.*vision\.secrets_cli set {missing}",
-                        ):
+                        ) as failure:
                             main()
                 call.assert_not_called()
+                self.assertNotIn("postgres-secret", str(failure.exception))
+                self.assertNotIn("salt-secret", str(failure.exception))
 
 
 if __name__ == "__main__":
