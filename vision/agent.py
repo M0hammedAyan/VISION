@@ -11,7 +11,12 @@ from vision.gateway import call_model
 from vision.messages import IncomingMessage, is_user_source
 from vision.mode import ModeController
 from vision.persona import load_vision_persona
-from vision.sensitivity import SensitivityDecision, classify_message
+from vision.sensitivity import (
+    RedactionResult,
+    SensitivityDecision,
+    classify_message,
+    redact_entities,
+)
 from vision.voice import listen, speak
 
 DEFAULT_HISTORY_TOKEN_BUDGET = 1500
@@ -52,6 +57,13 @@ class AgentReply:
     exit_requested: bool = False
     memory_id: str | None = None
     sensitivity: SensitivityDecision | None = None
+
+
+@dataclass(frozen=True)
+class PreparedRequest:
+    route: str
+    messages: list[dict[str, str]]
+    redaction: RedactionResult | None
 
 
 def estimate_tokens(text: str) -> int:
@@ -112,20 +124,61 @@ class VisionAgent:
                 )
 
         sensitivity = self.sensitivity_classifier(message)
+        prepared = self._prepare_request(message, sensitivity)
+        result = self.model_call(prepared.route, prepared.messages, "vision")
+        response = self._response_text(result)
+        if prepared.redaction is not None:
+            response = prepared.redaction.restore(response)
+        self._append_history(message, response)
+        return AgentReply(response, sensitivity=sensitivity)
+
+    def _select_route(self, sensitivity: SensitivityDecision) -> str:
+        if self.mode_controller.mode == "PRIVATE":
+            return "local"
+        if any(entity.label == "sensitive" for entity in sensitivity.matched_entities):
+            return "local"
+        if sensitivity.label == "sensitive":
+            return "local"
+        if sensitivity.label == "public":
+            return "cloud"
+        if sensitivity.label == "personal" and sensitivity.matched_entities:
+            return "cloud"
+        return "local"
+
+    def _prepare_request(
+        self,
+        message: IncomingMessage,
+        sensitivity: SensitivityDecision,
+    ) -> PreparedRequest:
+        route = self._select_route(sensitivity)
+        redaction = None
+        prompt_message = message
+        if route == "cloud" and sensitivity.matched_entities:
+            redaction = redact_entities(message.content, sensitivity.matched_entities)
+            prompt_message = IncomingMessage(redaction.text, message.source)
+
         recalled = []
-        if is_user_source(message.source):
+        include_history = route == "local"
+        if include_history and is_user_source(message.source):
             recalled = self.memory.search_memory(
                 "vision",
                 message.content,
                 limit=3,
             )
-        prompt = self._build_prompt(message, recalled)
-        result = self.model_call(sensitivity.route, prompt, "vision")
-        response = self._response_text(result)
-        self._append_history(message, response)
-        return AgentReply(response, sensitivity=sensitivity)
+        prompt = self._build_prompt(
+            prompt_message,
+            recalled,
+            include_history=include_history,
+        )
+        return PreparedRequest(route, prompt, redaction)
 
-    def _build_prompt(self, message: IncomingMessage, recalled: Sequence) -> list[dict]:
+    def _build_prompt(
+        self,
+        message: IncomingMessage,
+        recalled: Sequence,
+        *,
+        include_history: bool = True,
+    ) -> list[dict]:
         persona = load_vision_persona()
         prompt = [
             {"role": "system", "content": f"{persona}\n\n{SAFETY_CONTEXT}"},
@@ -145,8 +198,9 @@ class VisionAgent:
                     ),
                 }
             )
-        for turn in self._retained_history():
-            prompt.extend(self._turn_messages(turn))
+        if include_history:
+            for turn in self._retained_history():
+                prompt.extend(self._turn_messages(turn))
         prompt.extend(self._incoming_messages(message))
         return prompt
 

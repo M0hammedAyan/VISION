@@ -4,7 +4,11 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from vision.messages import IncomingMessage
-from vision.sensitivity import classify_message, detect_sensitive_entities
+from vision.sensitivity import (
+    classify_message,
+    detect_sensitive_entities,
+    redact_entities,
+)
 
 
 class SensitivityRuleTests(unittest.TestCase):
@@ -53,6 +57,17 @@ class SensitivityRuleTests(unittest.TestCase):
         result = self.detect(r"Open D:\Users\Ayan\notes.txt")
         self.assertEqual(result.label, "personal")
         self.assertEqual(result.matched_entities[0].kind, "file_path")
+
+    def test_redaction_handles_repeated_values_and_placeholder_collisions(self):
+        original = "PHONE_1: call +91 9876543210 or +91 9876543210"
+        entities = self.detect(original).matched_entities
+        redacted = redact_entities(original, entities)
+        self.assertIn("PHONE_2", redacted.text)
+        self.assertNotIn("+91 9876543210", redacted.text)
+        self.assertEqual(
+            redacted.restore(redacted.text),
+            original,
+        )
 
     def test_detects_configured_contact_name(self):
         result = self.detect("Ask Ayan Khan to review this.")

@@ -44,7 +44,7 @@ The standard self-test runs the offline unit tests and verifies the config and a
 
 Run the text-first VISION agent with `python -m vision.agent`; add `--voice` to use push-to-talk and speech playback. Type `/exit` to stop. Long-term memory is saved only with explicit commands such as `/remember goal: ...`, `/remember project: ...`, and `/remember preference: ...`. Each incoming message is tagged with its source; only user text and voice can issue these commands.
 
-VISION starts in `AUTO` mode. Say or type `Vision, go private`, `use cloud`, or `auto mode` to change it; changes are persisted in ignored `data\vision_session.json` and confirmed in text (and spoken when `--voice` is enabled). Until sensitivity detection and redaction are implemented, VISION continues to use the local route in every mode.
+VISION starts in `AUTO` mode. Say or type `Vision, go private`, `use cloud`, or `auto mode` to change it; changes are persisted in ignored `data\vision_session.json` and confirmed in text (and spoken when `--voice` is enabled). `PRIVATE` always uses local inference. `AUTO` and `CLOUD` may send public requests or requests with redacted personal entities to OpenRouter; sensitive, uncertain, and unredactable requests stay local. Cloud prompts omit prior history and stored memories.
 
 The local sensitivity rules read contact names from `config/contacts.yaml`; the tracked template is empty by default. Add only names you want VISION to classify as personal.
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Literal
+from typing import Callable, Literal, Mapping
 
 import yaml
 
@@ -119,6 +119,31 @@ class SensitivityDecision:
     fail_closed: bool = False
 
 
+@dataclass(frozen=True)
+class RedactionResult:
+    text: str
+    placeholders: Mapping[str, str]
+
+    def restore(self, response: str) -> str:
+        """Restore request-local placeholder values in a model response."""
+        if not self.placeholders:
+            return response
+        pattern = re.compile(
+            r"(?<!\w)(?:"
+            + "|".join(
+                re.escape(token)
+                for token in sorted(self.placeholders, key=len, reverse=True)
+            )
+            + r")(?!\w)",
+            re.IGNORECASE,
+        )
+        values = {token.casefold(): value for token, value in self.placeholders.items()}
+        return pattern.sub(
+            lambda match: values[match.group().casefold()],
+            response,
+        )
+
+
 
 def _contact_names(path: Path) -> tuple[str, ...]:
     with path.open("r", encoding="utf-8") as contacts_file:
@@ -202,6 +227,53 @@ def detect_sensitive_entities(
     else:
         label = "public"
     return SensitivityResult(label, entities)
+
+
+def redact_entities(
+    text: str,
+    entities: tuple[MatchedEntity, ...],
+) -> RedactionResult:
+    """Replace non-overlapping entity spans and retain values only in memory."""
+    ordered = sorted(entities, key=lambda entity: entity.start)
+    placeholders: dict[str, str] = {}
+    tokens_by_entity: dict[tuple[str, str], str] = {}
+    counters: dict[str, int] = {}
+    parts: list[str] = []
+    cursor = 0
+    prefixes = {
+        "contact_name": "PERSON",
+        "phone": "PHONE",
+        "email": "EMAIL",
+        "file_path": "PATH",
+    }
+
+    for entity in ordered:
+        if (
+            entity.start < cursor
+            or entity.end > len(text)
+            or text[entity.start : entity.end] != entity.value
+        ):
+            raise ValueError("Sensitivity entity spans do not match the source text.")
+        parts.append(text[cursor : entity.start])
+        key = (entity.kind, entity.value)
+        placeholder = tokens_by_entity.get(key)
+        if placeholder is None:
+            prefix = prefixes.get(entity.kind, "ENTITY")
+            counters[prefix] = counters.get(prefix, 0) + 1
+            placeholder = f"{prefix}_{counters[prefix]}"
+            while (
+                re.search(rf"(?<!\w){re.escape(placeholder)}(?!\w)", text, re.I)
+                or placeholder in placeholders
+            ):
+                counters[prefix] += 1
+                placeholder = f"{prefix}_{counters[prefix]}"
+            placeholders[placeholder] = entity.value
+            tokens_by_entity[key] = placeholder
+        parts.append(placeholder)
+        cursor = entity.end
+
+    parts.append(text[cursor:])
+    return RedactionResult("".join(parts), placeholders)
 
 
 def _record_decision(

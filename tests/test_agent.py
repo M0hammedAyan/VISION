@@ -14,7 +14,7 @@ from vision.agent import (
 from vision.messages import IncomingMessage
 from vision.mode import ModeController
 from vision.persona import load_vision_persona
-from vision.sensitivity import SensitivityDecision
+from vision.sensitivity import SensitivityDecision, detect_sensitive_entities
 
 
 def completion(text="Local reply"):
@@ -32,9 +32,14 @@ class VisionAgentTests(unittest.TestCase):
                 "public", (), "test classifier", "local", False
             )
         )
+        self.state_directory = TemporaryDirectory()
+        self.addCleanup(self.state_directory.cleanup)
+        mode_path = Path(self.state_directory.name) / "session.json"
+        mode_path.write_text('{"mode":"PRIVATE"}', encoding="utf-8")
         self.agent = VisionAgent(
             self.memory,
             model_call=self.model_call,
+            mode_controller=ModeController(mode_path),
             sensitivity_classifier=self.sensitivity_classifier,
         )
 
@@ -49,6 +54,7 @@ class VisionAgentTests(unittest.TestCase):
         self.assertEqual(messages[0]["role"], "system")
         self.assertIn(load_vision_persona(), messages[0]["content"])
         self.assertEqual(reply.text, "Local reply")
+        self.assertEqual(self.model_call.call_args.args[0], "local")
 
     def test_only_user_source_can_save_allowed_memory_categories(self):
         reply = self.agent.handle_message(
@@ -143,6 +149,60 @@ class VisionAgentTests(unittest.TestCase):
                 )
         self.assertEqual(reply.text, "Mode set to PRIVATE.")
         self.model_call.assert_not_called()
+
+    def test_cloud_preparation_redacts_and_restores_without_calling_model(self):
+        message = IncomingMessage("Call +91 9876543210 about my project.", "user_text")
+        decision = SensitivityDecision(
+            "personal",
+            detect_sensitive_entities(message.content).matched_entities,
+            "matched phone",
+            "local",
+            False,
+        )
+
+        with TemporaryDirectory() as directory:
+            mode_path = Path(directory) / "session.json"
+            mode_path.write_text('{"mode":"CLOUD"}', encoding="utf-8")
+            cloud_agent = VisionAgent(
+                self.memory,
+                mode_controller=ModeController(mode_path),
+                sensitivity_classifier=self.sensitivity_classifier,
+            )
+            cloud_agent._append_history(
+                IncomingMessage("Old message contains old@example.com", "user_text"),
+                "Old private response",
+            )
+            prepared = cloud_agent._prepare_request(message, decision)
+
+        self.assertEqual(prepared.route, "cloud")
+        self.assertIsNotNone(prepared.redaction)
+        serialized_prompt = "\n".join(item["content"] for item in prepared.messages)
+        self.assertNotIn("+91 9876543210", serialized_prompt)
+        self.assertNotIn("old@example.com", serialized_prompt)
+        self.assertNotIn("Old private response", serialized_prompt)
+        self.assertEqual(
+            prepared.redaction.restore("Call PHONE_1."),
+            "Call +91 9876543210.",
+        )
+        self.model_call.assert_not_called()
+
+    def test_sensitive_request_remains_local_even_in_cloud_mode(self):
+        with TemporaryDirectory() as directory:
+            mode_path = Path(directory) / "session.json"
+            mode_path.write_text('{"mode":"CLOUD"}', encoding="utf-8")
+            sensitive_classifier = Mock(
+                return_value=SensitivityDecision(
+                    "sensitive", (), "sensitive test", "local", False
+                )
+            )
+            agent = VisionAgent(
+                self.memory,
+                model_call=self.model_call,
+                mode_controller=ModeController(mode_path),
+                sensitivity_classifier=sensitive_classifier,
+            )
+            agent.handle_message(IncomingMessage("Sensitive request", "user_text"))
+        self.assertEqual(self.model_call.call_args.args[0], "local")
 
 
 if __name__ == "__main__":
