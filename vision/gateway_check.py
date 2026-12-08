@@ -184,7 +184,7 @@ def run_checks(
             "gateway reachable on configured port "
             f"{GATEWAY_HOST}:{GATEWAY_PORT}",
             reachable,
-            "LiteLLM is not listening on its configured address.",
+            "" if reachable else "LiteLLM is not listening on its configured address.",
             START_GATEWAY,
         )
     )
@@ -210,7 +210,7 @@ def run_checks(
         CheckResult(
             "LITELLM_MASTER_KEY present",
             master_key_present,
-            master_cause,
+            "" if master_key_present else master_cause,
             master_fix,
         )
     )
@@ -264,7 +264,7 @@ def run_checks(
         CheckResult(
             "OPENROUTER_API_KEY present",
             openrouter_key_present,
-            openrouter_cause,
+            "" if openrouter_key_present else openrouter_cause,
             f"{SET_OPENROUTER_KEY}; {START_GATEWAY}",
         )
     )

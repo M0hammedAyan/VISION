@@ -87,6 +87,8 @@ class GatewayCheckTests(unittest.TestCase):
         self.assertNotIn("reasoning_effort", payloads["cloud"])
         self.assertNotIn("reasoning_effort", payloads["nemotron"])
         self.assertEqual(output.getvalue().count("PASS "), 7)
+        self.assertNotIn("is not available", output.getvalue())
+        self.assertNotIn("not listening", output.getvalue())
         self.assertNotIn("master-secret-value", output.getvalue())
         self.assertNotIn("provider-secret-value", output.getvalue())
 
