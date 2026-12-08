@@ -165,6 +165,53 @@ class VisionAgentTests(unittest.TestCase):
         dispatcher.dispatch.assert_not_called()
         self.assertEqual(self.model_call.call_args.args[0], "local")
 
+    def test_direct_address_sets_target_and_routes_to_that_stub(self):
+        dispatcher = Mock()
+        dispatcher.dispatch_to.return_value = SimpleNamespace(
+            result="U stub received: make a poster",
+            error=None,
+        )
+        agent = VisionAgent(
+            self.memory,
+            model_call=self.model_call,
+            mode_controller=self.agent.mode_controller,
+            dispatcher=dispatcher,
+            sensitivity_classifier=self.sensitivity_classifier,
+        )
+        with patch("vision.mode.append_event"):
+            reply = agent.handle_message(
+                IncomingMessage("U, make a poster", "user_text")
+            )
+        self.assertEqual(reply.speaker, "u")
+        self.assertEqual(reply.text, "U stub received: make a poster")
+        dispatcher.dispatch_to.assert_called_once_with(
+            "u",
+            "make a poster",
+            requester_source="user_text",
+        )
+        self.assertEqual(agent.mode_controller.reply_target, "u")
+        self.model_call.assert_not_called()
+
+    def test_direct_mode_routes_followup_to_same_stub(self):
+        dispatcher = Mock()
+        dispatcher.dispatch_to.return_value = SimpleNamespace(
+            result="U stub received the follow-up",
+            error=None,
+        )
+        with patch("vision.mode.append_event"):
+            self.agent.mode_controller.set_reply_target("u", "user_text")
+        self.agent.dispatcher = dispatcher
+        with patch("vision.mode.append_event"):
+            reply = self.agent.handle_message(
+                IncomingMessage("Make it blue", "user_text")
+            )
+        self.assertEqual(reply.speaker, "u")
+        dispatcher.dispatch_to.assert_called_once_with(
+            "u",
+            "Make it blue",
+            requester_source="user_text",
+        )
+
     def test_cloud_preparation_redacts_and_restores_without_calling_model(self):
         message = IncomingMessage("Call +91 9876543210 about my project.", "user_text")
         decision = SensitivityDecision(

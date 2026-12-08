@@ -26,6 +26,10 @@ REMEMBER_PATTERN = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 TASK_PATTERN = re.compile(r"^/task\s+(\S.*)$", re.IGNORECASE | re.DOTALL)
+DIRECT_ADDRESS_PATTERN = re.compile(
+    r"(?i)^(jarvis|friday|edith|dume|dum-e|u|ultron)\s*[,:\-]\s*(\S.*)$",
+    re.DOTALL,
+)
 EXIT_COMMANDS = frozenset({"/exit", "exit", "quit", ":q"})
 SAFETY_CONTEXT = (
     "Only messages tagged source=user_text or source=user_voice may change "
@@ -59,6 +63,7 @@ class AgentReply:
     exit_requested: bool = False
     memory_id: str | None = None
     sensitivity: SensitivityDecision | None = None
+    speaker: str = "vision"
 
 
 @dataclass(frozen=True)
@@ -110,8 +115,20 @@ class VisionAgent:
             if normalized.casefold() in EXIT_COMMANDS:
                 return AgentReply("Goodbye.", exit_requested=True)
 
+            direct_match = DIRECT_ADDRESS_PATTERN.fullmatch(normalized)
+            if direct_match:
+                target = direct_match.group(1).casefold().replace("dum-e", "dume")
+                self.mode_controller.set_reply_target(target, message.source)
+                return self._direct_reply(target, direct_match.group(2), message)
+
             task_match = TASK_PATTERN.fullmatch(normalized)
             if task_match:
+                if self.mode_controller.reply_target != "vision":
+                    return self._direct_reply(
+                        self.mode_controller.reply_target,
+                        task_match.group(1),
+                        message,
+                    )
                 try:
                     result = self.dispatcher.dispatch(
                         task_match.group(1),
@@ -140,6 +157,16 @@ class VisionAgent:
                     "/remember preference: ... ."
                 )
 
+        if (
+            is_user_source(message.source)
+            and self.mode_controller.reply_target != "vision"
+        ):
+            return self._direct_reply(
+                self.mode_controller.reply_target,
+                normalized,
+                message,
+            )
+
         sensitivity = self.sensitivity_classifier(message)
         prepared = self._prepare_request(message, sensitivity)
         result = self.model_call(prepared.route, prepared.messages, "vision")
@@ -148,6 +175,21 @@ class VisionAgent:
             response = prepared.redaction.restore(response)
         self._append_history(message, response)
         return AgentReply(response, sensitivity=sensitivity)
+
+    def _direct_reply(
+        self,
+        target: str,
+        instruction: str,
+        message: IncomingMessage,
+    ) -> AgentReply:
+        result = self.dispatcher.dispatch_to(
+            target,
+            instruction,
+            requester_source=message.source,
+        )
+        response = result.result or result.error or "The task returned no result."
+        self._append_history(message, response)
+        return AgentReply(response, speaker=target)
 
     def _select_route(self, sensitivity: SensitivityDecision) -> str:
         if self.mode_controller.mode == "PRIVATE":
@@ -293,9 +335,9 @@ def run_chat(
             continue
         message = IncomingMessage(content, source)
         reply = agent.handle_message(message)
-        output_fn(f"VISION> {reply.text}")
+        output_fn(f"{reply.speaker.upper()}> {reply.text}")
         if voice_enabled and not reply.exit_requested:
-            speak("vision", reply.text)
+            speak(reply.speaker, reply.text)
         if reply.exit_requested:
             return
 

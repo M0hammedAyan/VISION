@@ -86,6 +86,19 @@ class TaskDispatchTests(unittest.TestCase):
         stub.speak("Ready")
         speak_fn.assert_called_once_with("u", "Ready")
 
+    def test_agent_to_agent_message_is_audited_in_both_directions(self):
+        result = self.dispatcher.message_between_agents(
+            "jarvis",
+            "friday",
+            "Summarize the planning notes.",
+        )
+        self.assertEqual(result.from_agent, "friday")
+        self.assertEqual(result.to_agent, "jarvis")
+        self.assertEqual(self.audit.call_count, 2)
+        self.assertTrue(
+            all(call.kwargs["action"] == "agent_message" for call in self.audit.call_args_list)
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

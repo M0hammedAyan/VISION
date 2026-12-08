@@ -46,6 +46,8 @@ Run the text-first VISION agent with `python -m vision.agent`; add `--voice` to 
 
 Use `/task <instruction>` to send a request to one of the six deterministic stub agents. VISION routes planning to JARVIS, research to FRIDAY, explanations to EDITH, organization to DUM-E, creative tasks to U, and coding/testing to ULTRON. These are test stubs only; together with VISION they make seven agents.
 
+Address an agent directly with `U, make a poster`; that agent becomes the reply target and its name/voice is used for subsequent replies. Say or type `respond to VISION` to restore VISION as the target. Untrusted agent or external messages cannot change the reply target.
+
 VISION starts in `AUTO` mode. Say or type `Vision, go private`, `use cloud`, or `auto mode` to change it; changes are persisted in ignored `data\vision_session.json` and confirmed in text (and spoken when `--voice` is enabled). `PRIVATE` always uses local inference. `AUTO` and `CLOUD` may send public requests or requests with redacted personal entities to OpenRouter; sensitive, uncertain, and unredactable requests stay local. Cloud prompts omit prior history and stored memories.
 
 The local sensitivity rules read contact names from `config/contacts.yaml`; the tracked template is empty by default. Add only names you want VISION to classify as personal.

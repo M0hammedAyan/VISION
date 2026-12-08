@@ -203,6 +203,15 @@ class TaskDispatcher:
         instruction: str,
         requester_source: MessageSource,
     ) -> ResultMessage:
+        target = self.choose_agent(instruction)
+        return self.dispatch_to(target, instruction, requester_source)
+
+    def dispatch_to(
+        self,
+        target: str,
+        instruction: str,
+        requester_source: MessageSource,
+    ) -> ResultMessage:
         if not is_user_source(requester_source):
             self._audit(
                 agent="vision",
@@ -213,8 +222,8 @@ class TaskDispatcher:
             raise DispatchDenied("Only user voice or text can initiate an agent task.")
         if not instruction.strip():
             raise ValueError("Task instruction cannot be empty.")
-
-        target = self.choose_agent(instruction)
+        if target not in self.agents:
+            raise ValueError(f"Unknown stub agent: {target!r}.")
         task = TaskMessage(
             task_id=str(uuid.uuid4()),
             from_agent="vision",
@@ -235,6 +244,38 @@ class TaskDispatcher:
             model=f"stub-{target}",
             result=audit_result,
             reason=f"Agent task returned status={result.status}; content omitted.",
+        )
+        return result
+
+    def message_between_agents(
+        self,
+        from_agent: str,
+        to_agent: str,
+        instruction: str,
+    ) -> ResultMessage:
+        if from_agent not in self.agents or to_agent not in self.agents:
+            raise ValueError("Agent-to-agent messages must use configured stub agents.")
+        if not instruction.strip():
+            raise ValueError("Agent message cannot be empty.")
+        task = TaskMessage(
+            task_id=str(uuid.uuid4()),
+            from_agent=from_agent,
+            to_agent=to_agent,
+            instruction=instruction.strip(),
+            source="agent",
+        )
+        self._audit(
+            agent=from_agent,
+            model=f"stub-{from_agent}-to-{to_agent}",
+            result="success",
+            reason="Agent-to-agent message sent; content omitted.",
+        )
+        result = self.agents[to_agent].run_task(task)
+        self._audit(
+            agent=to_agent,
+            model=f"stub-{to_agent}",
+            result="success" if result.status == "completed" else "blocked",
+            reason=f"Agent message returned status={result.status}; content omitted.",
         )
         return result
 

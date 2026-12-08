@@ -64,6 +64,28 @@ class ModeControllerTests(unittest.TestCase):
         self.assertEqual(self.audit.call_args.kwargs["action"], "mode_change")
         self.assertEqual(self.audit.call_args.kwargs["result"], "success")
 
+    def test_direct_reply_target_persists_and_user_can_return_to_vision(self):
+        self.controller.set_reply_target("u", "user_text")
+        restored = ModeController(self.state_path)
+        self.assertEqual(restored.reply_target, "u")
+
+        with patch("vision.mode.append_event") as audit:
+            response = restored.handle_message(
+                IncomingMessage("respond to VISION", "user_voice")
+            )
+        self.assertTrue(response.handled)
+        self.assertEqual(restored.reply_target, "vision")
+        self.assertEqual(ModeController(self.state_path).reply_target, "vision")
+        self.assertEqual(audit.call_args.kwargs["action"], "reply_target_change")
+
+    def test_untrusted_direct_mode_attempt_does_not_change_target(self):
+        self.controller.handle_message(
+            IncomingMessage("U, make a poster", "external")
+        )
+        self.assertEqual(self.controller.reply_target, "vision")
+        self.assertEqual(self.audit.call_args.kwargs["action"], "control_attempt")
+        self.assertEqual(self.audit.call_args.kwargs["result"], "blocked")
+
 
 if __name__ == "__main__":
     unittest.main()

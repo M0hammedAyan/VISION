@@ -24,6 +24,10 @@ MODE_PHRASES: dict[str, Mode] = {
     "go private": "PRIVATE",
     "private mode": "PRIVATE",
 }
+DIRECT_AGENT_IDS = frozenset({"jarvis", "friday", "edith", "dume", "u", "ultron"})
+DIRECT_ADDRESS_PATTERN = re.compile(
+    r"(?i)\b(?:jarvis|friday|edith|dume|dum-e|u|ultron)\s*[,:\-]"
+)
 
 
 class ModeStateError(RuntimeError):
@@ -51,22 +55,28 @@ class ModeController:
 
     def __init__(self, state_path: Path | str = DEFAULT_STATE_PATH) -> None:
         self.state_path = Path(state_path)
-        self.mode = self._load_mode()
+        self.mode, self.reply_target = self._load_state()
 
-    def _load_mode(self) -> Mode:
+    def _load_state(self) -> tuple[Mode, str]:
         if not self.state_path.exists():
-            return "AUTO"
+            return "AUTO", "vision"
         try:
             state = json.loads(self.state_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise ModeStateError(f"Could not read VISION session state: {self.state_path}") from exc
         if not isinstance(state, dict) or state.get("mode") not in {"AUTO", "CLOUD", "PRIVATE"}:
             raise ModeStateError(f"Invalid VISION mode state: {self.state_path}")
-        return state["mode"]
+        reply_target = state.get("reply_target", "vision")
+        if reply_target != "vision" and reply_target not in DIRECT_AGENT_IDS:
+            raise ModeStateError(f"Invalid VISION reply target: {self.state_path}")
+        return state["mode"], reply_target
 
-    def _save_mode(self) -> None:
+    def _save_state(self) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps({"mode": self.mode}, ensure_ascii=False)
+        payload = json.dumps(
+            {"mode": self.mode, "reply_target": self.reply_target},
+            ensure_ascii=False,
+        )
         temporary_path: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -99,17 +109,50 @@ class ModeController:
     @staticmethod
     def _contains_control_attempt(content: str) -> bool:
         normalized = _normalize_phrase(content)
-        return any(phrase in normalized for phrase in MODE_PHRASES)
+        return (
+            any(phrase in normalized for phrase in MODE_PHRASES)
+            or "respond to vision" in normalized
+            or DIRECT_ADDRESS_PATTERN.search(content) is not None
+        )
+
+    def set_reply_target(self, target: str, source: str) -> None:
+        if target != "vision" and target not in DIRECT_AGENT_IDS:
+            raise ValueError(f"Unknown reply target: {target!r}.")
+        if not is_user_source(source):
+            append_event(
+                agent="vision",
+                action="control_attempt",
+                route="local",
+                model="reply-router",
+                result="blocked",
+                reason=f"Blocked reply-target change from source={source}.",
+            )
+            return
+        previous = self.reply_target
+        self.reply_target = target
+        if previous != target:
+            self._save_state()
+        append_event(
+            agent="vision",
+            action="reply_target_change",
+            route="local",
+            model="reply-router",
+            result="success",
+            reason=f"User changed reply target from {previous} to {target}.",
+        )
 
     def handle_message(self, message: IncomingMessage) -> ModeDecision:
         requested = self._requested_mode(message.content)
         if is_user_source(message.source):
+            if _normalize_phrase(message.content) == "respond to vision":
+                self.set_reply_target("vision", message.source)
+                return ModeDecision(True, "Responding to VISION.")
             if requested is None:
                 return ModeDecision(False)
             previous = self.mode
             self.mode = requested
             if self.mode != previous:
-                self._save_mode()
+                self._save_state()
             append_event(
                 agent="vision",
                 action="mode_change",
