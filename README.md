@@ -42,6 +42,8 @@ python -m vision.selftest
 
 The standard self-test runs the offline unit tests and verifies the config and audit chain. It does not send model requests. For real routed requests through the running proxy, store both credentials with `python -m vision.secrets_cli set LITELLM_MASTER_KEY` and `python -m vision.secrets_cli set OPENROUTER_API_KEY`, then run `python -m vision.selftest --live`; this makes one local, one Gemma, and one Nemotron call. The `:free` model variants have zero token pricing but are rate-limited and their availability can change.
 
+Run the text-first VISION agent with `python -m vision.agent`; add `--voice` to use push-to-talk and speech playback. Type `/exit` to stop. Long-term memory is saved only with explicit commands such as `/remember goal: ...`, `/remember project: ...`, and `/remember preference: ...`. Each incoming message is tagged with its source; only user text and voice can issue these commands.
+
 Local inference is serialized so the gateway and voice engine do not run local models concurrently. Whisper runs on CPU (`small`, int8); Ollama remains configured to use one model. See [docs/benchmarks.md](docs/benchmarks.md) for the recorded Qwen3.5 4B Q4_K_M measurement.
 
 ## Voice
