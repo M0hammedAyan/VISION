@@ -1,8 +1,10 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
-from vision.sensitivity import detect_sensitive_entities
+from vision.messages import IncomingMessage
+from vision.sensitivity import classify_message, detect_sensitive_entities
 
 
 class SensitivityRuleTests(unittest.TestCase):
@@ -61,6 +63,76 @@ class SensitivityRuleTests(unittest.TestCase):
         result = self.detect("Summarize the history of the telescope.")
         self.assertEqual(result.label, "public")
         self.assertEqual(result.matched_entities, ())
+
+    def test_classifier_uses_local_route_and_audits_without_input_text(self):
+        classifier = Mock(
+            return_value={"choices": [{"message": {"content": "public"}}]}
+        )
+        text = "Explain how telescopes work."
+        with patch("vision.sensitivity.append_event") as audit:
+            decision = classify_message(
+                IncomingMessage(text, "user_text"),
+                contacts_path=self.contacts_path,
+                classifier_call=classifier,
+            )
+        self.assertEqual(decision.label, "public")
+        self.assertEqual(classifier.call_args.args[0], "local")
+        self.assertEqual(audit.call_args.kwargs["action"], "sensitivity_check")
+        self.assertNotIn(text, audit.call_args.kwargs["reason"])
+
+    def test_rules_skip_classifier_and_do_not_audit_entity_values(self):
+        classifier = Mock()
+        phone = "+91 9876543210"
+        with patch("vision.sensitivity.append_event") as audit:
+            decision = classify_message(
+                IncomingMessage(f"Call me at {phone}", "user_text"),
+                contacts_path=self.contacts_path,
+                classifier_call=classifier,
+            )
+        self.assertEqual(decision.label, "personal")
+        self.assertFalse(decision.classifier_used)
+        classifier.assert_not_called()
+        self.assertNotIn(phone, audit.call_args.kwargs["reason"])
+
+    def test_uncertain_classifier_fails_closed_to_sensitive_and_local(self):
+        classifier = Mock(
+            return_value={"choices": [{"message": {"content": "uncertain"}}]}
+        )
+        with patch("vision.sensitivity.append_event") as audit:
+            decision = classify_message(
+                IncomingMessage("Some ambiguous text", "user_text"),
+                contacts_path=self.contacts_path,
+                classifier_call=classifier,
+            )
+        self.assertEqual(decision.label, "sensitive")
+        self.assertTrue(decision.fail_closed)
+        self.assertEqual(decision.route, "local")
+        self.assertEqual(audit.call_args.kwargs["result"], "blocked")
+
+    def test_classifier_timeout_fails_closed_to_local(self):
+        classifier = Mock(side_effect=TimeoutError)
+        with patch("vision.sensitivity.append_event") as audit:
+            decision = classify_message(
+                IncomingMessage("An unrecognized request", "user_voice"),
+                contacts_path=self.contacts_path,
+                classifier_call=classifier,
+            )
+        self.assertTrue(decision.fail_closed)
+        self.assertEqual(decision.label, "sensitive")
+        self.assertEqual(audit.call_args.kwargs["result"], "error")
+
+    def test_missing_rules_config_fails_closed_without_model_call(self):
+        missing_path = self.contacts_path.parent / "missing.yaml"
+        classifier = Mock()
+        with patch("vision.sensitivity.append_event"):
+            decision = classify_message(
+                IncomingMessage("Unknown text", "user_text"),
+                contacts_path=missing_path,
+                classifier_call=classifier,
+            )
+        self.assertTrue(decision.fail_closed)
+        self.assertEqual(decision.label, "sensitive")
+        classifier.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ from vision.agent import (
 from vision.messages import IncomingMessage
 from vision.mode import ModeController
 from vision.persona import load_vision_persona
+from vision.sensitivity import SensitivityDecision
 
 
 def completion(text="Local reply"):
@@ -26,7 +27,16 @@ class VisionAgentTests(unittest.TestCase):
         self.memory.search_memory.return_value = []
         self.memory.remember.return_value = "memory-id"
         self.model_call = Mock(return_value=completion())
-        self.agent = VisionAgent(self.memory, model_call=self.model_call)
+        self.sensitivity_classifier = Mock(
+            return_value=SensitivityDecision(
+                "public", (), "test classifier", "local", False
+            )
+        )
+        self.agent = VisionAgent(
+            self.memory,
+            model_call=self.model_call,
+            sensitivity_classifier=self.sensitivity_classifier,
+        )
 
     def test_unknown_message_source_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unknown message source"):
@@ -125,6 +135,7 @@ class VisionAgentTests(unittest.TestCase):
                 self.memory,
                 model_call=self.model_call,
                 mode_controller=mode,
+                sensitivity_classifier=self.sensitivity_classifier,
             )
             with patch("vision.mode.append_event"):
                 reply = agent.handle_message(

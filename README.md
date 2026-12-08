@@ -48,6 +48,8 @@ VISION starts in `AUTO` mode. Say or type `Vision, go private`, `use cloud`, or 
 
 The local sensitivity rules read contact names from `config/contacts.yaml`; the tracked template is empty by default. Add only names you want VISION to classify as personal.
 
+If those rules find no entities, VISION asks the local model for a strict `public`, `personal`, or `sensitive` label. Classifier errors or unclear output fail closed to local handling. Audit entries record the label and route, never the input text or matched values.
+
 Local inference is serialized so the gateway and voice engine do not run local models concurrently. Whisper runs on CPU (`small`, int8); Ollama remains configured to use one model. See [docs/benchmarks.md](docs/benchmarks.md) for the recorded Qwen3.5 4B Q4_K_M measurement.
 
 ## Voice

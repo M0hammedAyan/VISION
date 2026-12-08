@@ -11,6 +11,7 @@ from vision.gateway import call_model
 from vision.messages import IncomingMessage, is_user_source
 from vision.mode import ModeController
 from vision.persona import load_vision_persona
+from vision.sensitivity import SensitivityDecision, classify_message
 from vision.voice import listen, speak
 
 DEFAULT_HISTORY_TOKEN_BUDGET = 1500
@@ -50,6 +51,7 @@ class AgentReply:
     text: str
     exit_requested: bool = False
     memory_id: str | None = None
+    sensitivity: SensitivityDecision | None = None
 
 
 def estimate_tokens(text: str) -> int:
@@ -67,6 +69,9 @@ class VisionAgent:
         history_token_budget: int = DEFAULT_HISTORY_TOKEN_BUDGET,
         model_call: Callable = call_model,
         mode_controller: ModeController | None = None,
+        sensitivity_classifier: Callable[
+            [IncomingMessage], SensitivityDecision
+        ] = classify_message,
     ) -> None:
         if history_token_budget < 1:
             raise ValueError("history_token_budget must be positive.")
@@ -74,6 +79,7 @@ class VisionAgent:
         self.history_token_budget = history_token_budget
         self.model_call = model_call
         self.mode_controller = mode_controller or ModeController()
+        self.sensitivity_classifier = sensitivity_classifier
         self.history: list[HistoryTurn] = []
 
     def handle_message(self, message: IncomingMessage) -> AgentReply:
@@ -105,6 +111,7 @@ class VisionAgent:
                     "/remember preference: ... ."
                 )
 
+        sensitivity = self.sensitivity_classifier(message)
         recalled = []
         if is_user_source(message.source):
             recalled = self.memory.search_memory(
@@ -113,10 +120,10 @@ class VisionAgent:
                 limit=3,
             )
         prompt = self._build_prompt(message, recalled)
-        result = self.model_call("local", prompt, "vision")
+        result = self.model_call(sensitivity.route, prompt, "vision")
         response = self._response_text(result)
         self._append_history(message, response)
-        return AgentReply(response)
+        return AgentReply(response, sensitivity=sensitivity)
 
     def _build_prompt(self, message: IncomingMessage, recalled: Sequence) -> list[dict]:
         persona = load_vision_persona()
