@@ -24,11 +24,13 @@ from vision.budget import (
     estimate_messages_tokens,
 )
 from vision.control import GLOBAL_KILL_SWITCH, KillSwitch
+from vision.constants import GATEWAY_HOST, GATEWAY_PORT
 from vision.permissions import check_permission
 from vision.runtime import LOCAL_INFERENCE_LOCK
 from vision.secrets import SecretStoreError, get_secret
 
-GATEWAY_URL = "http://127.0.0.1:4000/v1/chat/completions"
+GATEWAY_BASE_URL = f"http://{GATEWAY_HOST}:{GATEWAY_PORT}"
+GATEWAY_URL = f"{GATEWAY_BASE_URL}/v1/chat/completions"
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "config.yaml"
 _MODEL_CALL_LOCK = threading.Lock()
 

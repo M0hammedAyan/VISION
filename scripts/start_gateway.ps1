@@ -8,13 +8,17 @@ if (-not (Test-Path $python)) {
 }
 
 $env:PYTHONUTF8 = "1"
+$gatewayExitCode = 0
 Push-Location $projectRoot
 try {
     & $python -m vision.gateway_server
-    if ($LASTEXITCODE -ne 0) {
-        throw "Gateway startup failed with exit code $LASTEXITCODE."
-    }
+    $gatewayExitCode = $LASTEXITCODE
 }
 finally {
     Pop-Location
+}
+
+if ($gatewayExitCode -ne 0) {
+    Write-Host "Gateway startup failed with exit code $gatewayExitCode." -ForegroundColor Red
+    exit $gatewayExitCode
 }
