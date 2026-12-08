@@ -74,6 +74,84 @@ class VisionAgentTests(unittest.TestCase):
         self.assertEqual(self.memory.remember.call_count, 1)
         self.model_call.assert_called_once()
 
+    def test_user_can_read_a_named_agents_memory_without_model_call(self):
+        self.memory.search_memory.return_value = [
+            SimpleNamespace(
+                id="friday-memory",
+                namespace="friday",
+                text="The research project uses public sources.",
+            ),
+            SimpleNamespace(
+                id="jarvis-memory",
+                namespace="jarvis",
+                text="This belongs to a different agent.",
+            ),
+        ]
+        with patch("vision.agent.append_event") as audit:
+            reply = self.agent.handle_message(
+                IncomingMessage(
+                    "Vision, what does FRIDAY remember about research?",
+                    "user_text",
+                )
+            )
+
+        self.memory.search_memory.assert_called_once_with(
+            "vision", "research", limit=100
+        )
+        self.assertIn("The research project uses public sources.", reply.text)
+        self.assertNotIn("different agent", reply.text)
+        self.assertEqual(audit.call_args.kwargs["action"], "memory_read")
+        self.model_call.assert_not_called()
+
+    def test_memory_review_and_proposal_decisions_are_user_commands(self):
+        self.memory.list_pending_common.return_value = [
+            SimpleNamespace(id="proposal-1", owner="dume", text="Shared preference")
+        ]
+        with patch("vision.agent.append_event"):
+            review = self.agent.handle_message(
+                IncomingMessage("/memory review", "user_voice")
+            )
+            approved = self.agent.handle_message(
+                IncomingMessage("/memory approve proposal-1", "user_text")
+            )
+            rejected = self.agent.handle_message(
+                IncomingMessage("/memory reject proposal-2", "user_text")
+            )
+
+        self.assertIn("proposal-1 (dume): Shared preference", review.text)
+        self.memory.approve_common.assert_called_once_with("proposal-1", "user")
+        self.memory.reject_common.assert_called_once_with("proposal-2", "user")
+        self.assertIn("Approved common-memory proposal", approved.text)
+        self.assertIn("Rejected and removed", rejected.text)
+        self.model_call.assert_not_called()
+
+    def test_memory_share_and_revoke_target_one_item_and_agent(self):
+        with patch("vision.agent.append_event"):
+            shared = self.agent.handle_message(
+                IncomingMessage("share memory-123 with U", "user_text")
+            )
+            revoked = self.agent.handle_message(
+                IncomingMessage("revoke memory-123 from U", "user_voice")
+            )
+
+        self.memory.grant_memory.assert_called_once_with(
+            "vision", "u", "memory-123"
+        )
+        self.memory.revoke_memory.assert_called_once_with(
+            "vision", "u", "memory-123"
+        )
+        self.assertIn("Shared memory memory-123 with U", shared.text)
+        self.assertIn("Revoked U's access", revoked.text)
+        self.model_call.assert_not_called()
+
+    def test_untrusted_message_cannot_run_memory_review(self):
+        with patch("vision.agent.append_event") as audit:
+            self.agent.handle_message(IncomingMessage("/memory review", "external"))
+        self.memory.list_pending_common.assert_not_called()
+        self.assertEqual(audit.call_args.kwargs["action"], "control_attempt")
+        self.assertEqual(audit.call_args.kwargs["result"], "blocked")
+        self.model_call.assert_called_once()
+
     def test_only_user_source_can_exit_chat(self):
         external = self.agent.handle_message(IncomingMessage("/exit", "external"))
         user = self.agent.handle_message(IncomingMessage("/exit", "user_voice"))

@@ -50,6 +50,8 @@ Address an agent directly with `U, make a poster`; that agent becomes the reply 
 
 Ask `Vision, give me my briefing`, `tech news`, or `market news` for a sourced briefing. DDGS supplies keyless search excerpts, which are tagged `source=external` and summarized on the local model only; uncited claims are omitted. Sources include titles, domains, URLs, and retrieval time. Market summaries contain factual reporting only, not investment advice. PRIVATE mode refuses web briefings because search requires an external service. No live search or model call is made by the offline self-test.
 
+Memory commands are user-only: ask `Vision, what does FRIDAY remember about research?` to search that agent's private namespace; run `/memory review` to list pending common-memory proposals; use `/memory approve <id>` or `/memory reject <id>` to decide one. Share or revoke one item with `share <memory-id> with <agent>` and `revoke <memory-id> from <agent>`; sharing uses the configured approval tier.
+
 VISION starts in `AUTO` mode. Say or type `Vision, go private`, `use cloud`, or `auto mode` to change it; changes are persisted in ignored `data\vision_session.json` and confirmed in text (and spoken when `--voice` is enabled). `PRIVATE` always uses local inference. `AUTO` and `CLOUD` may send public requests or requests with redacted personal entities to OpenRouter; sensitive, uncertain, and unredactable requests stay local. Cloud prompts omit prior history and stored memories.
 
 The local sensitivity rules read contact names from `config/contacts.yaml`; the tracked template is empty by default. Add only names you want VISION to classify as personal.

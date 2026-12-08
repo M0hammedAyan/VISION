@@ -62,6 +62,43 @@ class MemoryStoreTests(unittest.TestCase):
         self.store.approve_common(memory_id, "vision")
         self.assertEqual(self.store.recall("jarvis", memory_id).status, "approved")
 
+    def test_pending_common_review_lists_only_pending_proposals(self):
+        pending_id = self.store.remember("dume", "Pending common fact", namespace="common")
+        approved_id = self.store.remember("vision", "Approved common fact", namespace="common")
+        self.store.approve_common(approved_id, "user")
+        self.store.remember("jarvis", "Private fact")
+
+        proposals = self.store.list_pending_common("user")
+        self.assertEqual([record.id for record in proposals], [pending_id])
+        self.assertEqual(proposals[0].text, "Pending common fact")
+
+    def test_only_user_or_vision_can_review_pending_common_proposals(self):
+        with self.assertRaisesRegex(MemoryAccessDenied, "Only vision or the user"):
+            self.store.list_pending_common("jarvis")
+        with patch("vision.memory.check_permission", return_value=False):
+            with self.assertRaisesRegex(MemoryAccessDenied, "Permission was denied"):
+                self.store.list_pending_common("vision")
+
+    def test_reject_common_removes_only_pending_proposal_and_vector(self):
+        pending_id = self.store.remember("dume", "Rejected common fact", namespace="common")
+        approved_id = self.store.remember("vision", "Approved common fact", namespace="common")
+        self.store.approve_common(approved_id, "user")
+
+        self.store.reject_common(pending_id, "user")
+        self.assertNotIn(pending_id, self.vectors.documents)
+        with self.assertRaisesRegex(KeyError, "Memory was not found"):
+            self.store._fetch_row(pending_id)
+        self.assertEqual(self.store.list_pending_common("user"), [])
+        self.assertIn(approved_id, self.vectors.documents)
+
+    def test_reject_common_refuses_approved_or_unknown_records(self):
+        approved_id = self.store.remember("vision", "Approved common fact", namespace="common")
+        self.store.approve_common(approved_id, "user")
+        with self.assertRaisesRegex(KeyError, "Pending common-memory proposal"):
+            self.store.reject_common(approved_id, "user")
+        with self.assertRaisesRegex(KeyError, "Pending common-memory proposal"):
+            self.store.reject_common("missing", "user")
+
     def test_search_filters_unauthorized_vector_candidates(self):
         private_id = self.store.remember("jarvis", "private phrase")
         common_id = self.store.remember("vision", "public phrase", namespace="common")

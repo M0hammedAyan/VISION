@@ -10,7 +10,9 @@ from typing import Callable, Protocol, Sequence
 from vision.gateway import call_model
 from vision.dispatch import DispatchDenied, TaskDispatcher
 from vision.briefing import BriefingError, BriefingService, briefing_request
+from vision.audit import append_event
 from vision.messages import IncomingMessage, is_user_source
+from vision.memory import MemoryAccessDenied, MemoryRecord
 from vision.mode import ModeController, ModeTaskUnsupported
 from vision.persona import load_vision_persona
 from vision.sensitivity import (
@@ -27,6 +29,27 @@ REMEMBER_PATTERN = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 TASK_PATTERN = re.compile(r"^/task\s+(\S.*)$", re.IGNORECASE | re.DOTALL)
+MEMORY_AGENT_PATTERN = r"(jarvis|friday|edith|dume|dum-e|u|ultron)"
+MEMORY_RECALL_PATTERN = re.compile(
+    rf"(?i)^(?:vision[\s,:-]+)?what does\s+{MEMORY_AGENT_PATTERN}"
+    r"\s+remember about\s+(.+)$",
+    re.DOTALL,
+)
+MEMORY_REVIEW_PATTERN = re.compile(r"(?i)^/?memory\s+review$")
+MEMORY_APPROVE_PATTERN = re.compile(r"(?i)^/?memory\s+approve\s+(\S+)$")
+MEMORY_REJECT_PATTERN = re.compile(r"(?i)^/?memory\s+reject\s+(\S+)$")
+MEMORY_SHARE_PATTERN = re.compile(
+    rf"(?i)^(?:/memory\s+)?share\s+(\S+)\s+with\s+{MEMORY_AGENT_PATTERN}$"
+)
+MEMORY_REVOKE_PATTERN = re.compile(
+    rf"(?i)^(?:/memory\s+)?revoke\s+(\S+)\s+from\s+{MEMORY_AGENT_PATTERN}$"
+)
+MEMORY_CONTROL_ATTEMPT_PATTERN = re.compile(
+    rf"(?i)(?:/?memory\s+(?:review|approve|reject)\b|"
+    rf"(?:/memory\s+)?share\s+\S+\s+with\b|"
+    rf"(?:/memory\s+)?revoke\s+\S+\s+from\b|"
+    rf"(?:vision[\s,:-]+)?what does\s+{MEMORY_AGENT_PATTERN}\s+remember about\b)"
+)
 DIRECT_ADDRESS_PATTERN = re.compile(
     r"(?i)^(jarvis|friday|edith|dume|dum-e|u|ultron)\s*[,:\-]\s*(\S.*)$",
     re.DOTALL,
@@ -50,6 +73,20 @@ class MemoryBackend(Protocol):
     ) -> str: ...
 
     def search_memory(self, agent_id: str, query: str, limit: int = 5) -> list: ...
+
+    def list_pending_common(self, reviewer: str) -> list[MemoryRecord]: ...
+
+    def approve_common(self, memory_id: str, approver: str) -> None: ...
+
+    def reject_common(self, memory_id: str, reviewer: str) -> None: ...
+
+    def grant_memory(
+        self, owner_agent: str, recipient_agent: str, memory_id: str
+    ) -> None: ...
+
+    def revoke_memory(
+        self, owner_agent: str, recipient_agent: str, memory_id: str
+    ) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -116,9 +153,25 @@ class VisionAgent:
             response = mode_decision.response or ""
             self._append_history(message, response)
             return AgentReply(response)
+        if (
+            not is_user_source(message.source)
+            and MEMORY_CONTROL_ATTEMPT_PATTERN.search(normalized)
+        ):
+            append_event(
+                agent="vision",
+                action="control_attempt",
+                route="local",
+                model="memory-controller",
+                result="blocked",
+                reason=f"Blocked memory command from source={message.source}.",
+            )
         if is_user_source(message.source):
             if normalized.casefold() in EXIT_COMMANDS:
                 return AgentReply("Goodbye.", exit_requested=True)
+
+            memory_reply = self._memory_command(message, normalized)
+            if memory_reply is not None:
+                return memory_reply
 
             briefing_kind, explicitly_addressed = briefing_request(normalized)
             if briefing_kind and (
@@ -198,6 +251,149 @@ class VisionAgent:
             response = prepared.redaction.restore(response)
         self._append_history(message, response)
         return AgentReply(response, sensitivity=sensitivity)
+
+    def _memory_command(
+        self,
+        message: IncomingMessage,
+        content: str,
+    ) -> AgentReply | None:
+        recall_match = MEMORY_RECALL_PATTERN.fullmatch(content)
+        if recall_match:
+            agent_id = recall_match.group(1).casefold().replace("dum-e", "dume")
+            query = recall_match.group(2).strip().rstrip("?").strip()
+            return self._run_memory_action(
+                message,
+                "read",
+                lambda: [
+                    record
+                    for record in self.memory.search_memory(
+                        "vision", query, limit=100
+                    )
+                    if record.namespace == agent_id
+                ],
+                lambda records: self._format_agent_memories(agent_id, records),
+                f"target={agent_id}",
+            )
+
+        if MEMORY_REVIEW_PATTERN.fullmatch(content):
+            return self._run_memory_action(
+                message,
+                "review",
+                lambda: self.memory.list_pending_common("user"),
+                self._format_pending_proposals,
+                "reviewer=user",
+            )
+
+        match = MEMORY_APPROVE_PATTERN.fullmatch(content)
+        if match:
+            memory_id = match.group(1)
+            return self._run_memory_action(
+                message,
+                "approve",
+                lambda: self.memory.approve_common(memory_id, "user"),
+                lambda _result: f"Approved common-memory proposal {memory_id}.",
+                f"reviewer=user; memory_id={memory_id}",
+            )
+
+        match = MEMORY_REJECT_PATTERN.fullmatch(content)
+        if match:
+            memory_id = match.group(1)
+            return self._run_memory_action(
+                message,
+                "reject",
+                lambda: self.memory.reject_common(memory_id, "user"),
+                lambda _result: f"Rejected and removed common-memory proposal {memory_id}.",
+                f"reviewer=user; memory_id={memory_id}",
+            )
+
+        match = MEMORY_SHARE_PATTERN.fullmatch(content)
+        if match:
+            memory_id = match.group(1)
+            recipient = match.group(2).casefold().replace("dum-e", "dume")
+            return self._run_memory_action(
+                message,
+                "share",
+                lambda: self.memory.grant_memory("vision", recipient, memory_id),
+                lambda _result: (
+                    f"Shared memory {memory_id} with {recipient.upper()}."
+                ),
+                f"recipient={recipient}; memory_id={memory_id}",
+            )
+
+        match = MEMORY_REVOKE_PATTERN.fullmatch(content)
+        if match:
+            memory_id = match.group(1)
+            recipient = match.group(2).casefold().replace("dum-e", "dume")
+            return self._run_memory_action(
+                message,
+                "revoke",
+                lambda: self.memory.revoke_memory("vision", recipient, memory_id),
+                lambda _result: f"Revoked {recipient.upper()}'s access to memory {memory_id}.",
+                f"recipient={recipient}; memory_id={memory_id}",
+            )
+
+        if content.casefold().startswith(("/memory", "memory ")):
+            return AgentReply(
+                "Memory commands: `Vision, what does FRIDAY remember about X`, "
+                "`/memory review`, `/memory approve <id>`, `/memory reject <id>`, "
+                "`share <id> with <agent>`, and `revoke <id> from <agent>`."
+            )
+        return None
+
+    def _run_memory_action(
+        self,
+        message: IncomingMessage,
+        action: str,
+        operation: Callable,
+        format_response: Callable,
+        audit_details: str,
+    ) -> AgentReply:
+        try:
+            result = operation()
+        except MemoryAccessDenied as exc:
+            self._audit_memory_action(action, "blocked", audit_details)
+            response = f"Memory {action} was blocked: {exc}"
+        except (KeyError, ValueError) as exc:
+            self._audit_memory_action(action, "error", audit_details)
+            response = f"Memory {action} failed: {exc}"
+        else:
+            count = len(result) if isinstance(result, list) else None
+            details = (
+                f"{audit_details}; result_count={count}"
+                if count is not None
+                else audit_details
+            )
+            self._audit_memory_action(action, "success", details)
+            response = format_response(result)
+        self._append_history(message, response)
+        return AgentReply(response)
+
+    @staticmethod
+    def _format_agent_memories(agent_id: str, records: list[MemoryRecord]) -> str:
+        if not records:
+            return f"I found no {agent_id.upper()} memories matching that topic."
+        return f"{agent_id.upper()} remembers:\n" + "\n".join(
+            f"- {record.id}: {record.text}" for record in records[:5]
+        )
+
+    @staticmethod
+    def _format_pending_proposals(records: list[MemoryRecord]) -> str:
+        if not records:
+            return "There are no pending common-memory proposals."
+        return "Pending common-memory proposals:\n" + "\n".join(
+            f"- {record.id} ({record.owner}): {record.text}" for record in records
+        )
+
+    @staticmethod
+    def _audit_memory_action(action: str, result: str, reason: str) -> None:
+        append_event(
+            agent="vision",
+            action=f"memory_{action}",
+            route="local",
+            model="memory-store",
+            result=result,
+            reason=reason,
+        )
 
     def _direct_reply(
         self,

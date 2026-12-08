@@ -207,6 +207,43 @@ class MemoryStore:
             row["id"], row["text"], row["namespace"], row["status"]
         )
 
+    def list_pending_common(self, reviewer: str) -> list[MemoryRecord]:
+        """List pending common-memory proposals for the user or VISION."""
+        if reviewer not in {"vision", "user"}:
+            raise MemoryAccessDenied("Only vision or the user may review common memory.")
+        if reviewer == "vision" and not check_permission(reviewer, "memory_approve"):
+            raise MemoryAccessDenied("Permission was denied to review common memory.")
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT id, namespace, owner, text, status, created_at "
+                "FROM memories WHERE namespace = 'common' AND status = 'pending' "
+                "ORDER BY created_at, id"
+            ).fetchall()
+        return [self._to_record(row) for row in rows]
+
+    def reject_common(self, memory_id: str, reviewer: str) -> None:
+        """Delete one pending common-memory proposal and its vector entry."""
+        if reviewer not in {"vision", "user"}:
+            raise MemoryAccessDenied("Only vision or the user may reject common memory.")
+        if reviewer == "vision" and not check_permission(reviewer, "memory_approve"):
+            raise MemoryAccessDenied("Permission was denied to reject common memory.")
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT id FROM memories "
+                "WHERE id = ? AND namespace = 'common' AND status = 'pending'",
+                (memory_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError("Pending common-memory proposal was not found.")
+            self.vector_index.delete(memory_id)
+            cursor = connection.execute(
+                "DELETE FROM memories "
+                "WHERE id = ? AND namespace = 'common' AND status = 'pending'",
+                (memory_id,),
+            )
+            if cursor.rowcount != 1:
+                raise KeyError("Pending common-memory proposal was not found.")
+
     def grant_memory(
         self,
         owner_agent: str,
