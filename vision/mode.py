@@ -16,17 +16,50 @@ from vision.messages import IncomingMessage, is_user_source
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_STATE_PATH = PROJECT_ROOT / "data" / "vision_session.json"
 Mode = Literal["AUTO", "CLOUD", "PRIVATE"]
+UNRECOGNIZED_MODE_MESSAGE = (
+    "I didn't recognise that as a mode command. "
+    "Say: go private, use cloud, or auto mode."
+)
 MODE_PHRASES: dict[str, Mode] = {
     "auto mode": "AUTO",
     "go auto": "AUTO",
+    "switch to auto": "AUTO",
+    "switch to auto mode": "AUTO",
+    "use auto": "AUTO",
     "use cloud": "CLOUD",
     "cloud mode": "CLOUD",
+    "go cloud": "CLOUD",
+    "switch to cloud": "CLOUD",
+    "switch to cloud model": "CLOUD",
+    "switch to cloud mode": "CLOUD",
     "go private": "PRIVATE",
     "private mode": "PRIVATE",
+    "use private": "PRIVATE",
+    "switch to private": "PRIVATE",
+    "switch to private mode": "PRIVATE",
+    "go local": "PRIVATE",
+    "local mode": "PRIVATE",
+    "use local": "PRIVATE",
+    "switch to local": "PRIVATE",
+    "switch to local model": "PRIVATE",
+    "switch to local mode": "PRIVATE",
 }
+MODE_ACTION_PATTERN = re.compile(r"\b(?:switch|change|use|go)\b", re.IGNORECASE)
+MODE_TARGET_PATTERN = re.compile(
+    r"\b(?:mode|cloud|private|local|auto)\b",
+    re.IGNORECASE,
+)
 DIRECT_AGENT_IDS = frozenset({"jarvis", "friday", "edith", "dume", "u", "ultron"})
 DIRECT_ADDRESS_PATTERN = re.compile(
-    r"(?i)\b(?:jarvis|friday|edith|dume|dum-e|u|ultron)\s*[,:\-]"
+    r"(?i)^(?:"
+    r"ask\s+(?P<ask_agent>jarvis|friday|edith|dume|dum-e|ultron|u)"
+    r"\s+to\s+(?P<ask_instruction>\S.*)"
+    r"|hey\s+(?P<hey_agent>jarvis|friday|edith|dume|dum-e|ultron|u)"
+    r"\s+(?P<hey_instruction>\S.*)"
+    r"|(?P<plain_agent>jarvis|friday|edith|dume|dum-e|ultron|u)"
+    r"(?P<plain_separator>\s*[,:\-]\s*|\s+)"
+    r"(?P<plain_instruction>\S.*))$",
+    re.DOTALL,
 )
 
 
@@ -48,6 +81,27 @@ def _normalize_phrase(content: str) -> str:
     phrase = content.casefold().strip()
     phrase = re.sub(r"^vision[\s,:-]+", "", phrase)
     return re.sub(r"[.!?]+$", "", phrase).strip()
+
+
+def parse_direct_address(content: str) -> tuple[str, str] | None:
+    """Parse explicit agent addressing while keeping bare U unambiguous."""
+    match = DIRECT_ADDRESS_PATTERN.fullmatch(content.strip())
+    if match is None:
+        return None
+    for prefix in ("ask", "hey"):
+        agent_id = match.group(f"{prefix}_agent")
+        instruction = match.group(f"{prefix}_instruction")
+        if agent_id is not None and instruction is not None:
+            return agent_id.casefold().replace("dum-e", "dume"), instruction.strip()
+
+    agent_id = match.group("plain_agent")
+    separator = match.group("plain_separator")
+    instruction = match.group("plain_instruction")
+    if agent_id is None or separator is None or instruction is None:
+        return None
+    if agent_id.casefold() == "u" and separator.strip() not in {",", ":", "-"}:
+        return None
+    return agent_id.casefold().replace("dum-e", "dume"), instruction.strip()
 
 
 class ModeController:
@@ -107,12 +161,20 @@ class ModeController:
         return None
 
     @staticmethod
+    def _looks_like_unrecognized_mode_intent(content: str) -> bool:
+        normalized = _normalize_phrase(content)
+        return bool(
+            MODE_ACTION_PATTERN.search(normalized)
+            and MODE_TARGET_PATTERN.search(normalized)
+        )
+
+    @staticmethod
     def _contains_control_attempt(content: str) -> bool:
         normalized = _normalize_phrase(content)
         return (
             any(phrase in normalized for phrase in MODE_PHRASES)
             or "respond to vision" in normalized
-            or DIRECT_ADDRESS_PATTERN.search(content) is not None
+            or parse_direct_address(content) is not None
         )
 
     def set_reply_target(self, target: str, source: str) -> None:
@@ -148,6 +210,16 @@ class ModeController:
                 self.set_reply_target("vision", message.source)
                 return ModeDecision(True, "Responding to VISION.")
             if requested is None:
+                if self._looks_like_unrecognized_mode_intent(message.content):
+                    append_event(
+                        agent="vision",
+                        action="mode_command_unrecognized",
+                        route="local",
+                        model="mode-controller",
+                        result="blocked",
+                        reason="User mode intent did not match a supported command.",
+                    )
+                    return ModeDecision(True, UNRECOGNIZED_MODE_MESSAGE)
                 return ModeDecision(False)
             previous = self.mode
             self.mode = requested

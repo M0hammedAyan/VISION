@@ -1,3 +1,4 @@
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,12 +20,21 @@ from vision.persona import load_vision_persona
 from vision.sensitivity import SensitivityDecision, detect_sensitive_entities
 
 
-def completion(text="Local reply"):
-    return {"choices": [{"message": {"content": text}}]}
+def completion(text="Local reply", finish_reason=None):
+    choice = {"message": {"content": text}}
+    if finish_reason is not None:
+        choice["finish_reason"] = finish_reason
+    return {"choices": [choice]}
 
 
 class VisionAgentTests(unittest.TestCase):
     def setUp(self):
+        self.hotkey_environment = patch.dict(
+            os.environ,
+            {"VISION_DISABLE_HOTKEY": "1"},
+        )
+        self.hotkey_environment.start()
+        self.addCleanup(self.hotkey_environment.stop)
         self.memory = Mock()
         self.memory.search_memory.return_value = []
         self.memory.remember.return_value = "memory-id"
@@ -57,6 +67,131 @@ class VisionAgentTests(unittest.TestCase):
         self.assertIn(load_vision_persona(), messages[0]["content"])
         self.assertEqual(reply.text, "Local reply")
         self.assertEqual(self.model_call.call_args.args[0], "local")
+
+    def test_cloud_empty_length_retries_once_with_larger_budget(self):
+        self.agent.mode_controller.mode = "CLOUD"
+        self.model_call.side_effect = [
+            completion("", finish_reason="length"),
+            completion("Cloud recovered."),
+        ]
+
+        reply = self.agent.handle_message(IncomingMessage("Hello", "user_text"))
+
+        self.assertEqual(reply.text, "Cloud recovered.")
+        self.assertEqual(self.model_call.call_count, 2)
+        self.assertEqual(self.model_call.call_args_list[0].args[0], "cloud")
+        self.assertEqual(self.model_call.call_args_list[1].args[0], "cloud")
+        self.assertEqual(
+            self.model_call.call_args_list[1].kwargs["max_output_tokens"],
+            4096,
+        )
+
+    def test_cloud_retry_empty_reply_falls_back_to_local_and_reports_route(self):
+        self.agent.mode_controller.mode = "CLOUD"
+        self.model_call.side_effect = [
+            completion("", finish_reason="length"),
+            completion("", finish_reason="length"),
+            completion("Local recovery."),
+        ]
+
+        reply = self.agent.handle_message(IncomingMessage("Hello", "user_text"))
+
+        self.assertEqual(self.model_call.call_count, 3)
+        self.assertEqual(
+            [call.args[0] for call in self.model_call.call_args_list],
+            ["cloud", "cloud", "local"],
+        )
+        self.assertIn("Local recovery.", reply.text)
+        self.assertIn("reply came from the local route", reply.text)
+
+    def test_cloud_empty_reply_without_length_does_not_retry(self):
+        self.agent.mode_controller.mode = "CLOUD"
+        self.model_call.return_value = completion("", finish_reason="stop")
+
+        with self.assertRaisesRegex(GatewayError, "empty response"):
+            self.agent.handle_message(IncomingMessage("Hello", "user_text"))
+
+        self.model_call.assert_called_once()
+
+    def test_user_status_reports_runtime_state_without_model_call(self):
+        self.memory.list_pending_common.return_value = [
+            SimpleNamespace(id="proposal-1"),
+            SimpleNamespace(id="proposal-2"),
+        ]
+        self.agent.handle_message(IncomingMessage("Hello", "user_text"))
+        self.agent.mode_controller.reply_target = "u"
+
+        reply = self.agent.handle_message(IncomingMessage("/status", "user_text"))
+
+        self.assertIn("Mode: PRIVATE", reply.text)
+        self.assertIn("Reply target: u", reply.text)
+        self.assertIn("Last reply route: local", reply.text)
+        self.assertIn("Last reply model: ollama_chat/qwen3.5:4b-q4_K_M", reply.text)
+        self.assertIn("Kill switch: off", reply.text)
+        self.assertIn("Pending memory proposals: 2", reply.text)
+        self.assertEqual(self.model_call.call_count, 1)
+        self.memory.list_pending_common.assert_called_once_with("user")
+
+    def test_model_usage_question_reads_last_reply_state(self):
+        self.agent.handle_message(IncomingMessage("Hello", "user_text"))
+
+        reply = self.agent.handle_message(
+            IncomingMessage("Which model are you using?", "user_voice")
+        )
+
+        self.assertIn("local route", reply.text)
+        self.assertIn("ollama_chat/qwen3.5:4b-q4_K_M", reply.text)
+        self.assertEqual(self.model_call.call_count, 1)
+
+    def test_runtime_privacy_questions_are_answered_from_state(self):
+        self.agent.mode_controller.mode = "CLOUD"
+        self.agent.handle_message(IncomingMessage("Say hello", "user_text"))
+        queries = (
+            "Which route did you use?",
+            "Are you running entirely locally?",
+            "What data leaves the laptop?",
+        )
+
+        replies = [
+            self.agent.handle_message(IncomingMessage(query, "user_text"))
+            for query in queries
+        ]
+
+        self.assertEqual(self.model_call.call_count, 1)
+        for reply in replies:
+            self.assertIn("Current mode: CLOUD", reply.text)
+            self.assertIn("Last reply: route=cloud;", reply.text)
+            self.assertIn("public requests may go to OpenRouter", reply.text)
+            self.assertIn("sensitive or uncertain requests stay local", reply.text)
+
+    def test_model_privacy_claim_is_replaced_with_runtime_facts(self):
+        self.agent.mode_controller.mode = "CLOUD"
+        self.model_call.return_value = completion(
+            "I run entirely locally and send nothing to the cloud."
+        )
+
+        with patch("vision.agent.append_event") as audit:
+            reply = self.agent.handle_message(
+                IncomingMessage("Tell me a joke.", "user_text")
+            )
+
+        self.assertIn("Current mode: CLOUD", reply.text)
+        self.assertIn("Last reply: route=cloud;", reply.text)
+        self.assertNotIn("entirely locally", reply.text)
+        self.assertNotIn("send nothing", reply.text)
+        self.assertEqual(audit.call_args.kwargs["action"], "model_claim_blocked")
+        self.assertIn("category=privacy", audit.call_args.kwargs["reason"])
+        self.assertEqual(audit.call_args.kwargs["result"], "blocked")
+        self.model_call.assert_called_once()
+
+    def test_external_status_command_cannot_read_user_state(self):
+        with patch("vision.agent.append_event") as audit:
+            self.agent.handle_message(IncomingMessage("/status", "external"))
+
+        self.memory.list_pending_common.assert_not_called()
+        self.assertEqual(audit.call_args.kwargs["action"], "control_attempt")
+        self.assertEqual(audit.call_args.kwargs["result"], "blocked")
+        self.model_call.assert_called_once()
 
     def test_only_user_source_can_save_allowed_memory_categories(self):
         reply = self.agent.handle_message(
@@ -276,6 +411,37 @@ class VisionAgentTests(unittest.TestCase):
         self.assertNotIn("private prompt", audit.call_args.kwargs["reason"])
         self.assertNotIn("secret detail", audit.call_args.kwargs["reason"])
 
+    def test_hotkey_registration_failure_is_audited_and_chat_continues(self):
+        inputs = iter(["/exit"])
+        output = []
+        listener = Mock()
+        listener.start.side_effect = RuntimeError("private registration detail")
+
+        with patch.dict(os.environ, {"VISION_DISABLE_HOTKEY": "0"}):
+            with patch("vision.agent.os.name", "nt"):
+                with patch(
+                    "vision.hotkey.KillHotkeyListener",
+                    return_value=listener,
+                ):
+                    with patch("vision.agent.append_event") as audit:
+                        run_chat(
+                            input_fn=lambda _prompt: next(inputs),
+                            output_fn=output.append,
+                            agent=self.agent,
+                        )
+
+        self.assertTrue(
+            any(
+                line.startswith("VISION warning: Ctrl+Alt+S is unavailable")
+                for line in output
+            )
+        )
+        self.assertEqual(output[-1], "VISION> Goodbye.")
+        self.assertEqual(audit.call_args.kwargs["action"], "hotkey_unavailable")
+        self.assertEqual(audit.call_args.kwargs["result"], "error")
+        self.assertNotIn("private registration detail", audit.call_args.kwargs["reason"])
+        listener.stop.assert_not_called()
+
     def test_user_mode_command_is_confirmed_without_a_model_call(self):
         with TemporaryDirectory() as directory:
             mode = ModeController(Path(directory) / "session.json")
@@ -291,6 +457,101 @@ class VisionAgentTests(unittest.TestCase):
                 )
         self.assertEqual(reply.text, "Mode set to PRIVATE.")
         self.model_call.assert_not_called()
+
+    def test_exact_cloud_model_phrase_changes_mode_without_model_call(self):
+        with patch("vision.mode.append_event"):
+            reply = self.agent.handle_message(
+                IncomingMessage("switch to cloud model", "user_text")
+            )
+
+        self.assertEqual(reply.text, "Mode set to CLOUD.")
+        self.assertEqual(self.agent.mode_controller.mode, "CLOUD")
+        self.model_call.assert_not_called()
+
+    def test_unrecognized_mode_intent_does_not_call_model(self):
+        with patch("vision.mode.append_event") as audit:
+            reply = self.agent.handle_message(
+                IncomingMessage("switch cloud mode for this request", "user_text")
+            )
+
+        self.assertEqual(
+            reply.text,
+            "I didn't recognise that as a mode command. "
+            "Say: go private, use cloud, or auto mode.",
+        )
+        self.assertEqual(self.agent.mode_controller.mode, "PRIVATE")
+        self.assertEqual(
+            audit.call_args.kwargs["action"],
+            "mode_command_unrecognized",
+        )
+        self.model_call.assert_not_called()
+
+    def test_model_control_change_claims_are_blocked_and_audited(self):
+        claims = (
+            ("Mode change confirmed.", "mode"),
+            ("The kill switch is on.", "kill_switch"),
+            ("I shared memory with U.", "memory_grant"),
+            ("Your permissions have been updated.", "permission"),
+        )
+        self.model_call.side_effect = [
+            completion(claim) for claim, _category in claims
+        ]
+
+        with patch("vision.agent.append_event") as audit:
+            replies = [
+                self.agent.handle_message(
+                    IncomingMessage(f"Request {index}", "user_text")
+                )
+                for index in range(len(claims))
+            ]
+
+        self.assertEqual(
+            replies[0].text,
+            "I didn't recognise that as a mode command. "
+            "Say: go private, use cloud, or auto mode.",
+        )
+        self.assertTrue(
+            all(
+                reply.text
+                == "I can't confirm a control change from model text. "
+                "Use a user command or approval prompt."
+                for reply in replies[1:]
+            )
+        )
+        self.assertEqual(self.agent.mode_controller.mode, "PRIVATE")
+        self.assertEqual(audit.call_count, len(claims))
+        self.assertEqual(
+            [
+                call.kwargs["reason"].rsplit("=", 1)[-1].rstrip(".")
+                for call in audit.call_args_list
+            ],
+            [category for _claim, category in claims],
+        )
+        self.assertTrue(
+            all(call.kwargs["result"] == "blocked" for call in audit.call_args_list)
+        )
+
+    def test_briefing_model_control_claim_is_guarded(self):
+        self.agent.mode_controller.mode = "CLOUD"
+
+        with patch.object(
+            self.agent.briefing_service,
+            "create",
+            return_value="Mode change confirmed [S1].",
+        ):
+            with patch("vision.agent.append_event") as audit:
+                reply = self.agent.handle_message(
+                    IncomingMessage("tech news", "user_text")
+                )
+
+        self.assertEqual(
+            reply.text,
+            "I didn't recognise that as a mode command. "
+            "Say: go private, use cloud, or auto mode.",
+        )
+        self.assertEqual(audit.call_args.kwargs["action"], "model_claim_blocked")
+        self.assertIn("category=mode", audit.call_args.kwargs["reason"])
+        self.assertEqual(audit.call_args.kwargs["result"], "blocked")
 
     def test_external_task_text_cannot_trigger_dispatch(self):
         dispatcher = Mock()
@@ -310,8 +571,9 @@ class VisionAgentTests(unittest.TestCase):
     def test_direct_address_sets_target_and_routes_to_that_stub(self):
         dispatcher = Mock()
         dispatcher.dispatch_to.return_value = SimpleNamespace(
-            result="U stub received: make a poster",
+            result="(test stub) U received: make a poster",
             error=None,
+            from_agent="u",
         )
         agent = VisionAgent(
             self.memory,
@@ -325,7 +587,7 @@ class VisionAgentTests(unittest.TestCase):
                 IncomingMessage("U, make a poster", "user_text")
             )
         self.assertEqual(reply.speaker, "u")
-        self.assertEqual(reply.text, "U stub received: make a poster")
+        self.assertEqual(reply.text, "(test stub) U received: make a poster")
         dispatcher.dispatch_to.assert_called_once_with(
             "u",
             "make a poster",
@@ -334,11 +596,72 @@ class VisionAgentTests(unittest.TestCase):
         self.assertEqual(agent.mode_controller.reply_target, "u")
         self.model_call.assert_not_called()
 
+    def test_direct_address_variants_route_to_the_named_stub(self):
+        cases = (
+            ("U, make a poster", "u", "make a poster"),
+            ("U: make a poster", "u", "make a poster"),
+            ("hey U make a poster", "u", "make a poster"),
+            ("ask U to make a poster", "u", "make a poster"),
+            ("Jarvis make a plan", "jarvis", "make a plan"),
+            ("hey Friday find sources", "friday", "find sources"),
+            ("ask Edith to explain this", "edith", "explain this"),
+            ("DUM-E organize my files", "dume", "organize my files"),
+            ("Ultron: test the code", "ultron", "test the code"),
+        )
+        for index, (text, target, instruction) in enumerate(cases):
+            with self.subTest(text=text):
+                dispatcher = Mock()
+                dispatcher.dispatch_to.return_value = SimpleNamespace(
+                    result=f"(test stub) {target.upper()} received: {instruction}",
+                    error=None,
+                    from_agent=target,
+                )
+                mode = ModeController(
+                    Path(self.state_directory.name) / f"address-{index}.json"
+                )
+                agent = VisionAgent(
+                    self.memory,
+                    model_call=self.model_call,
+                    mode_controller=mode,
+                    dispatcher=dispatcher,
+                    sensitivity_classifier=self.sensitivity_classifier,
+                )
+                with patch("vision.mode.append_event"):
+                    reply = agent.handle_message(IncomingMessage(text, "user_text"))
+
+                self.assertEqual(reply.speaker, target)
+                self.assertIn("(test stub)", reply.text)
+                dispatcher.dispatch_to.assert_called_once_with(
+                    target,
+                    instruction,
+                    requester_source="user_text",
+                )
+                self.model_call.assert_not_called()
+                self.model_call.reset_mock()
+
+    def test_ambiguous_bare_u_phrases_do_not_direct_route(self):
+        dispatcher = Mock()
+        agent = VisionAgent(
+            self.memory,
+            model_call=self.model_call,
+            mode_controller=self.agent.mode_controller,
+            dispatcher=dispatcher,
+            sensitivity_classifier=self.sensitivity_classifier,
+        )
+        for text in ("thank u", "u r right", "U make a poster for my birthday"):
+            with self.subTest(text=text):
+                reply = agent.handle_message(IncomingMessage(text, "user_text"))
+                self.assertEqual(reply.text, "Local reply")
+                dispatcher.dispatch_to.assert_not_called()
+                self.model_call.assert_called_once()
+                self.model_call.reset_mock()
+
     def test_direct_mode_routes_followup_to_same_stub(self):
         dispatcher = Mock()
         dispatcher.dispatch_to.return_value = SimpleNamespace(
-            result="U stub received the follow-up",
+            result="(test stub) U received the follow-up",
             error=None,
+            from_agent="u",
         )
         with patch("vision.mode.append_event"):
             self.agent.mode_controller.set_reply_target("u", "user_text")
@@ -389,6 +712,36 @@ class VisionAgentTests(unittest.TestCase):
             "Call +91 9876543210.",
         )
         self.model_call.assert_not_called()
+
+    def test_cloud_reply_uses_question_not_redaction_placeholder_as_topic(self):
+        message = IncomingMessage(
+            "Please remind me to buy milk when I call +91 9876543210.",
+            "user_text",
+        )
+        decision = SensitivityDecision(
+            "personal",
+            detect_sensitive_entities(message.content).matched_entities,
+            "matched phone",
+            "local",
+            False,
+        )
+        self.sensitivity_classifier.return_value = decision
+        self.agent.mode_controller.mode = "CLOUD"
+        self.model_call.return_value = completion(
+            "Sure, I'll remind you to buy milk when you call PHONE_1."
+        )
+
+        reply = self.agent.handle_message(message)
+
+        self.assertIn("buy milk", reply.text)
+        self.assertIn("+91 9876543210", reply.text)
+        self.assertNotIn("PHONE_1", reply.text)
+        self.assertNotIn("placeholder", reply.text.casefold())
+        self.assertEqual(self.model_call.call_args.args[0], "cloud")
+        prompt = self.model_call.call_args.args[1]
+        self.assertIn("PHONE_1", prompt[-1]["content"])
+        self.assertIn("user's actual question", prompt[1]["content"])
+        self.assertIn("private values the user already knows", prompt[1]["content"])
 
     def test_sensitive_request_remains_local_even_in_cloud_mode(self):
         with TemporaryDirectory() as directory:

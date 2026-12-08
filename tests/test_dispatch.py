@@ -69,6 +69,7 @@ class TaskDispatchTests(unittest.TestCase):
         )
         self.assertEqual(result.from_agent, "friday")
         self.assertEqual(result.status, "completed")
+        self.assertIn("(test stub)", result.result)
         self.assertIn("research the best telescope", result.result)
         self.assertEqual(self.audit.call_count, 2)
         self.permission.assert_called_once_with("friday", "agent_dispatch")

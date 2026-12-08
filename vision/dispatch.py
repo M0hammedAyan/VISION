@@ -170,7 +170,7 @@ class StubAgent:
                 "cancelled",
                 error="Task cancelled.",
             )
-        result = f"{self.agent_id} stub received: {task.instruction}"
+        result = f"(test stub) {self.agent_id.upper()} received: {task.instruction}"
         return ResultMessage(
             running.task_id,
             running.from_agent,

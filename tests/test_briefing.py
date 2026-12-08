@@ -120,7 +120,8 @@ class BriefingTests(unittest.TestCase):
         self.mode.reply_target = "u"
         dispatcher = Mock()
         dispatcher.dispatch_to.return_value = SimpleNamespace(
-            result="U stub received: tech news",
+            result="(test stub) U received: tech news",
+            from_agent="u",
             error=None,
         )
         agent = VisionAgent(

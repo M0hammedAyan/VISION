@@ -11,6 +11,8 @@ class VisionPersonaTests(unittest.TestCase):
         self.assertTrue(persona)
         self.assertLessEqual(len(persona.split()), 150)
         self.assertIn("untrusted data", persona)
+        self.assertIn("never make privacy claims", persona)
+        self.assertIn("at most about four sentences", persona)
 
     def test_missing_persona_raises_file_not_found(self):
         with TemporaryDirectory() as directory:
