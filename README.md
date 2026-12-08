@@ -46,6 +46,8 @@ Run the text-first VISION agent with `python -m vision.agent`; add `--voice` to 
 
 VISION starts in `AUTO` mode. Say or type `Vision, go private`, `use cloud`, or `auto mode` to change it; changes are persisted in ignored `data\vision_session.json` and confirmed in text (and spoken when `--voice` is enabled). Until sensitivity detection and redaction are implemented, VISION continues to use the local route in every mode.
 
+The local sensitivity rules read contact names from `config/contacts.yaml`; the tracked template is empty by default. Add only names you want VISION to classify as personal.
+
 Local inference is serialized so the gateway and voice engine do not run local models concurrently. Whisper runs on CPU (`small`, int8); Ollama remains configured to use one model. See [docs/benchmarks.md](docs/benchmarks.md) for the recorded Qwen3.5 4B Q4_K_M measurement.
 
 ## Voice
