@@ -23,7 +23,15 @@ class GatewayServerStartupTests(unittest.TestCase):
         self.config.write_text(
             yaml.safe_dump(
                 {
-                    "model_list": [{"model_name": "local"}],
+                    "model_list": [
+                        {
+                            "model_name": "cloud",
+                            "litellm_params": {
+                                "model": "openrouter/test:free",
+                                "api_key": "os.environ/OPENROUTER_API_KEY",
+                            },
+                        }
+                    ],
                     "general_settings": {
                         "master_key": "os.environ/LITELLM_MASTER_KEY",
                         "database_url": "os.environ/DATABASE_URL",
@@ -72,6 +80,7 @@ class GatewayServerStartupTests(unittest.TestCase):
     def test_neither_database_credential_disables_database_and_admin_ui(self):
         environment = {
             "LITELLM_MASTER_KEY": "master-secret",
+            "OPENROUTER_API_KEY": "provider-secret",
             "DATABASE_URL": "",
             "LITELLM_SALT_KEY": "",
         }
@@ -83,6 +92,7 @@ class GatewayServerStartupTests(unittest.TestCase):
             observed_config["config"] = yaml.safe_load(
                 config_path.read_text(encoding="utf-8")
             )
+            observed_config["text"] = config_path.read_text(encoding="utf-8")
             observed_config["admin_ui"] = env["DISABLE_ADMIN_UI"]
             return 0
 
@@ -98,12 +108,35 @@ class GatewayServerStartupTests(unittest.TestCase):
         general_settings = observed_config["config"]["general_settings"]
         self.assertNotIn("database_url", general_settings)
         self.assertNotIn("store_model_in_db", general_settings)
+        self.assertEqual(
+            observed_config["config"]["model_list"][0]["litellm_params"]["api_key"],
+            "os.environ/OPENROUTER_API_KEY",
+        )
+        self.assertNotIn("master-secret", observed_config["text"])
+        self.assertNotIn("provider-secret", observed_config["text"])
         self.assertEqual(observed_config["admin_ui"], "true")
         self.assertFalse(observed_config["path"].exists())
         self.assertEqual(output.getvalue(), "")
         self.load_secrets.assert_called_once_with(
             required=("LITELLM_MASTER_KEY",)
         )
+
+    def test_temporary_config_is_deleted_when_gateway_process_fails(self):
+        environment = {
+            "LITELLM_MASTER_KEY": "master-secret",
+            "OPENROUTER_API_KEY": "provider-secret",
+        }
+        with patch.dict(os.environ, environment, clear=True):
+            with patch(
+                "vision.gateway_server.subprocess.call",
+                side_effect=RuntimeError("gateway exited"),
+            ) as call:
+                with self.assertRaisesRegex(RuntimeError, "gateway exited"):
+                    main()
+
+        command = call.call_args.args[0]
+        config_path = Path(command[command.index("--config") + 1])
+        self.assertFalse(config_path.exists())
 
     def test_salt_without_database_warns_and_starts_without_database(self):
         environment = {

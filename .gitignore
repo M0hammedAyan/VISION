@@ -5,6 +5,7 @@ __pycache__/
 .env.*
 !.env.example
 *.log
+.vision-gateway-*.yaml
 
 data/*.db
 data/*.db-*
