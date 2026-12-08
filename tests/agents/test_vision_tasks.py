@@ -1,0 +1,49 @@
+import unittest
+from unittest.mock import Mock
+
+from vision.dispatch import TaskDispatcher
+
+
+class VisionTaskExamples(unittest.TestCase):
+    def setUp(self):
+        self.dispatcher = TaskDispatcher(Mock(), audit_fn=Mock())
+
+    def test_jarvis_planning_example(self):
+        result = self.dispatcher.dispatch(
+            "Plan my next project milestone", "user_text"
+        )
+        self.assertEqual(result.from_agent, "jarvis")
+
+    def test_friday_research_example(self):
+        result = self.dispatcher.dispatch(
+            "Research local astronomy clubs", "user_text"
+        )
+        self.assertEqual(result.from_agent, "friday")
+
+    def test_edith_explanation_example(self):
+        result = self.dispatcher.dispatch(
+            "Explain how a telescope works", "user_voice"
+        )
+        self.assertEqual(result.from_agent, "edith")
+
+    def test_dume_organization_example(self):
+        result = self.dispatcher.dispatch(
+            "Organize this checklist", "user_text"
+        )
+        self.assertEqual(result.from_agent, "dume")
+
+    def test_ultron_coding_example(self):
+        result = self.dispatcher.dispatch(
+            "Test this Python function", "user_text"
+        )
+        self.assertEqual(result.from_agent, "ultron")
+
+    def test_u_creative_example(self):
+        result = self.dispatcher.dispatch(
+            "Design a poster concept", "user_text"
+        )
+        self.assertEqual(result.from_agent, "u")
+
+
+if __name__ == "__main__":
+    unittest.main()

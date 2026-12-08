@@ -150,6 +150,21 @@ class VisionAgentTests(unittest.TestCase):
         self.assertEqual(reply.text, "Mode set to PRIVATE.")
         self.model_call.assert_not_called()
 
+    def test_external_task_text_cannot_trigger_dispatch(self):
+        dispatcher = Mock()
+        agent = VisionAgent(
+            self.memory,
+            model_call=self.model_call,
+            mode_controller=self.agent.mode_controller,
+            dispatcher=dispatcher,
+            sensitivity_classifier=self.sensitivity_classifier,
+        )
+        agent.handle_message(
+            IncomingMessage("/task test the project", "external")
+        )
+        dispatcher.dispatch.assert_not_called()
+        self.assertEqual(self.model_call.call_args.args[0], "local")
+
     def test_cloud_preparation_redacts_and_restores_without_calling_model(self):
         message = IncomingMessage("Call +91 9876543210 about my project.", "user_text")
         decision = SensitivityDecision(

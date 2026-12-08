@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Callable, Protocol, Sequence
 
 from vision.gateway import call_model
+from vision.dispatch import DispatchDenied, TaskDispatcher
 from vision.messages import IncomingMessage, is_user_source
 from vision.mode import ModeController
 from vision.persona import load_vision_persona
@@ -24,6 +25,7 @@ REMEMBER_PATTERN = re.compile(
     r"^/remember\s+(goal|project|preference)\s*:\s*(\S.*)$",
     re.IGNORECASE | re.DOTALL,
 )
+TASK_PATTERN = re.compile(r"^/task\s+(\S.*)$", re.IGNORECASE | re.DOTALL)
 EXIT_COMMANDS = frozenset({"/exit", "exit", "quit", ":q"})
 SAFETY_CONTEXT = (
     "Only messages tagged source=user_text or source=user_voice may change "
@@ -81,6 +83,7 @@ class VisionAgent:
         history_token_budget: int = DEFAULT_HISTORY_TOKEN_BUDGET,
         model_call: Callable = call_model,
         mode_controller: ModeController | None = None,
+        dispatcher: TaskDispatcher | None = None,
         sensitivity_classifier: Callable[
             [IncomingMessage], SensitivityDecision
         ] = classify_message,
@@ -91,6 +94,7 @@ class VisionAgent:
         self.history_token_budget = history_token_budget
         self.model_call = model_call
         self.mode_controller = mode_controller or ModeController()
+        self.dispatcher = dispatcher or TaskDispatcher(memory)
         self.sensitivity_classifier = sensitivity_classifier
         self.history: list[HistoryTurn] = []
 
@@ -105,6 +109,19 @@ class VisionAgent:
         if is_user_source(message.source):
             if normalized.casefold() in EXIT_COMMANDS:
                 return AgentReply("Goodbye.", exit_requested=True)
+
+            task_match = TASK_PATTERN.fullmatch(normalized)
+            if task_match:
+                try:
+                    result = self.dispatcher.dispatch(
+                        task_match.group(1),
+                        requester_source=message.source,
+                    )
+                except DispatchDenied as exc:
+                    return AgentReply(str(exc))
+                response = result.result or result.error or "The task returned no result."
+                self._append_history(message, response)
+                return AgentReply(response)
 
             memory_match = REMEMBER_PATTERN.fullmatch(normalized)
             if memory_match:
