@@ -175,8 +175,27 @@ class ModeController:
         return ModeDecision(False)
 
     def require_task_support(self, task_kind: str) -> None:
-        if self.mode == "PRIVATE" and task_kind.casefold() == "video":
-            raise ModeTaskUnsupported(
+        if self.mode != "PRIVATE":
+            return
+        task = task_kind.casefold()
+        if task == "video":
+            reason = (
                 "PRIVATE mode cannot run video tasks because no local video "
                 "processing route is configured."
             )
+        elif task in {"briefing", "web", "web_search"}:
+            reason = (
+                "PRIVATE mode cannot run web briefings because fetching news "
+                "requires an external search service."
+            )
+        else:
+            return
+        append_event(
+            agent="vision",
+            action="task_blocked",
+            route="local",
+            model="mode-controller",
+            result="blocked",
+            reason=f"task={task}; {reason}",
+        )
+        raise ModeTaskUnsupported(reason)

@@ -55,6 +55,15 @@ class ModeControllerTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ModeTaskUnsupported, "no local video"):
             self.controller.require_task_support("video")
+        self.assertEqual(self.audit.call_args.kwargs["action"], "task_blocked")
+
+    def test_private_mode_refuses_web_briefings_with_audit(self):
+        self.controller.handle_message(
+            IncomingMessage("Vision, go private", "user_text")
+        )
+        with self.assertRaisesRegex(ModeTaskUnsupported, "external search service"):
+            self.controller.require_task_support("briefing")
+        self.assertEqual(self.audit.call_args.kwargs["action"], "task_blocked")
 
     def test_user_mode_change_is_audited_and_confirmed(self):
         decision = self.controller.handle_message(

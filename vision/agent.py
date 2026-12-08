@@ -9,8 +9,9 @@ from typing import Callable, Protocol, Sequence
 
 from vision.gateway import call_model
 from vision.dispatch import DispatchDenied, TaskDispatcher
+from vision.briefing import BriefingError, BriefingService, briefing_request
 from vision.messages import IncomingMessage, is_user_source
-from vision.mode import ModeController
+from vision.mode import ModeController, ModeTaskUnsupported
 from vision.persona import load_vision_persona
 from vision.sensitivity import (
     RedactionResult,
@@ -89,6 +90,7 @@ class VisionAgent:
         model_call: Callable = call_model,
         mode_controller: ModeController | None = None,
         dispatcher: TaskDispatcher | None = None,
+        briefing_service: BriefingService | None = None,
         sensitivity_classifier: Callable[
             [IncomingMessage], SensitivityDecision
         ] = classify_message,
@@ -100,6 +102,9 @@ class VisionAgent:
         self.model_call = model_call
         self.mode_controller = mode_controller or ModeController()
         self.dispatcher = dispatcher or TaskDispatcher(memory)
+        self.briefing_service = briefing_service or BriefingService(
+            model_call=self.model_call
+        )
         self.sensitivity_classifier = sensitivity_classifier
         self.history: list[HistoryTurn] = []
 
@@ -114,6 +119,24 @@ class VisionAgent:
         if is_user_source(message.source):
             if normalized.casefold() in EXIT_COMMANDS:
                 return AgentReply("Goodbye.", exit_requested=True)
+
+            briefing_kind, explicitly_addressed = briefing_request(normalized)
+            if briefing_kind and (
+                self.mode_controller.reply_target == "vision" or explicitly_addressed
+            ):
+                try:
+                    self.mode_controller.require_task_support("briefing")
+                    response = self.briefing_service.create(briefing_kind)
+                except ModeTaskUnsupported as exc:
+                    response = str(exc)
+                    self._append_history(message, response)
+                    return AgentReply(response)
+                except BriefingError as exc:
+                    response = f"Briefing unavailable: {exc}"
+                    self._append_history(message, response)
+                    return AgentReply(response)
+                self._append_history(message, response)
+                return AgentReply(response)
 
             direct_match = DIRECT_ADDRESS_PATTERN.fullmatch(normalized)
             if direct_match:

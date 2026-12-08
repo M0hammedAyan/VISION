@@ -1,6 +1,6 @@
 # Project VISION
 
-VISION is a local-first foundation for a personal multi-agent AI. This stage provides infrastructure only; no agents are implemented.
+VISION is a local-first foundation for a personal multi-agent AI. This stage implements the VISION orchestrator and six deterministic stub agents; the other agents remain unimplemented.
 
 ## Requirements
 
@@ -47,6 +47,8 @@ Run the text-first VISION agent with `python -m vision.agent`; add `--voice` to 
 Use `/task <instruction>` to send a request to one of the six deterministic stub agents. VISION routes planning to JARVIS, research to FRIDAY, explanations to EDITH, organization to DUM-E, creative tasks to U, and coding/testing to ULTRON. These are test stubs only; together with VISION they make seven agents.
 
 Address an agent directly with `U, make a poster`; that agent becomes the reply target and its name/voice is used for subsequent replies. Say or type `respond to VISION` to restore VISION as the target. Untrusted agent or external messages cannot change the reply target.
+
+Ask `Vision, give me my briefing`, `tech news`, or `market news` for a sourced briefing. DDGS supplies keyless search excerpts, which are tagged `source=external` and summarized on the local model only; uncited claims are omitted. Sources include titles, domains, URLs, and retrieval time. Market summaries contain factual reporting only, not investment advice. PRIVATE mode refuses web briefings because search requires an external service. No live search or model call is made by the offline self-test.
 
 VISION starts in `AUTO` mode. Say or type `Vision, go private`, `use cloud`, or `auto mode` to change it; changes are persisted in ignored `data\vision_session.json` and confirmed in text (and spoken when `--voice` is enabled). `PRIVATE` always uses local inference. `AUTO` and `CLOUD` may send public requests or requests with redacted personal entities to OpenRouter; sensitive, uncertain, and unredactable requests stay local. Cloud prompts omit prior history and stored memories.
 
