@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+*.log
+
+data/*.db
+data/*.db-*
+data/*.lock
+data/chroma/
+data/audit.jsonl
+data/voices/
+data/whisper/

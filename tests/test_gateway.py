@@ -1,0 +1,131 @@
+import os
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import yaml
+
+from vision.budget import BudgetAllowance, BudgetExceededError
+from vision.gateway import call_model
+
+
+class GatewayAuditTests(unittest.TestCase):
+    def setUp(self):
+        self.response = Mock()
+        self.response.is_error = False
+        self.response.status_code = 200
+        self.response.headers = {"x-litellm-response-cost": "0.001"}
+        self.response.json.return_value = {
+            "model": "configured-model",
+            "choices": [{"message": {"content": "OK"}}],
+            "usage": {"prompt_tokens": 7, "completion_tokens": 1},
+        }
+        self.allowance = BudgetAllowance(
+            provider="openrouter",
+            spent_usd=0,
+            reserved_usd=0,
+            cap_usd=5,
+            max_output_tokens=16,
+        )
+
+    def test_cloud_call_uses_proxy_and_audits_response_cost(self):
+        with patch.dict(os.environ, {"LITELLM_MASTER_KEY": "test-key"}):
+            with patch("vision.gateway.check_permission", return_value=True):
+                with patch("vision.gateway.BudgetGuard") as budget_class:
+                    budget_class.return_value.check.return_value = self.allowance
+                    with patch("vision.gateway.httpx.post", return_value=self.response) as post:
+                        with patch("vision.gateway.append_event") as audit:
+                            result = call_model(
+                                "cloud",
+                                [{"role": "user", "content": "Hello"}],
+                                "vision",
+                            )
+
+        self.assertEqual(result["choices"][0]["message"]["content"], "OK")
+        self.assertEqual(post.call_args.kwargs["json"]["model"], "cloud")
+        audit.assert_called_once()
+        self.assertEqual(audit.call_args.kwargs["cost"], 0.001)
+        self.assertEqual(audit.call_args.kwargs["tokens_in"], 7)
+        self.assertEqual(audit.call_args.kwargs["tokens_out"], 1)
+
+    def test_zero_cost_local_call_is_audited_as_zero(self):
+        self.response.headers = {"x-litellm-response-cost": "8.0"}
+        local_allowance = BudgetAllowance(
+            provider="ollama",
+            spent_usd=0,
+            reserved_usd=0,
+            cap_usd=0,
+            max_output_tokens=16,
+        )
+        with patch.dict(os.environ, {"LITELLM_MASTER_KEY": "test-key"}):
+            with patch("vision.gateway.check_permission", return_value=True):
+                with patch("vision.gateway.BudgetGuard") as budget_class:
+                    budget_class.return_value.check.return_value = local_allowance
+                    with patch("vision.gateway.httpx.post", return_value=self.response):
+                        with patch("vision.gateway.append_event") as audit:
+                            call_model("local", [{"role": "user", "content": "Hello"}], "u")
+        self.assertEqual(audit.call_args.kwargs["cost"], 0.0)
+        self.assertEqual(audit.call_args.kwargs["route"], "local")
+
+    def test_budget_block_is_audited_without_sending_request(self):
+        with patch("vision.gateway.BudgetGuard") as budget_class:
+            budget_class.return_value.check.side_effect = BudgetExceededError("cap reached")
+            with patch("vision.gateway.check_permission", return_value=True):
+                with patch("vision.gateway.httpx.post") as post:
+                    with patch("vision.gateway.append_event") as audit:
+                        with self.assertRaisesRegex(BudgetExceededError, "cap reached"):
+                            call_model("cloud", [{"role": "user", "content": "Hello"}], "u")
+        post.assert_not_called()
+        self.assertEqual(audit.call_args.kwargs["result"], "blocked")
+
+    def test_gateway_config_has_cloud_local_routes_and_fallback(self):
+        config_path = Path(__file__).parents[1] / "config.yaml"
+        with config_path.open("r", encoding="utf-8") as config_file:
+            config = yaml.safe_load(config_file)
+        routes = {route["model_name"] for route in config["model_list"]}
+        self.assertEqual(routes, {"cloud", "nemotron", "local"})
+        configured_models = {
+            route["model_name"]: route["litellm_params"]["model"]
+            for route in config["model_list"]
+        }
+        self.assertEqual(
+            configured_models["cloud"],
+            "openrouter/google/gemma-4-26b-a4b-it:free",
+        )
+        self.assertEqual(
+            configured_models["nemotron"],
+            "openrouter/nvidia/nemotron-3.5-super-vl:free",
+        )
+        self.assertEqual(
+            config["litellm_settings"]["fallbacks"],
+            [{"cloud": ["local"]}, {"nemotron": ["local"]}],
+        )
+        limits_path = Path(__file__).parents[1] / "config" / "limits.yaml"
+        with limits_path.open("r", encoding="utf-8") as limits_file:
+            limits = yaml.safe_load(limits_file)
+        openrouter = limits["providers"]["openrouter"]
+        self.assertEqual(set(openrouter["routes"]), {"cloud", "nemotron"})
+        self.assertEqual(openrouter["monthly_cap_usd"], 0.0)
+        self.assertEqual(openrouter["input_cost_per_million_tokens_usd"], 0.0)
+        self.assertEqual(openrouter["output_cost_per_million_tokens_usd"], 0.0)
+
+    def test_nemotron_free_route_uses_reported_provider_cost(self):
+        response = self.response
+        response.headers = {"x-litellm-response-cost": "0.0"}
+        with patch.dict(os.environ, {"LITELLM_MASTER_KEY": "test-key"}):
+            with patch("vision.gateway.check_permission", return_value=True):
+                with patch("vision.gateway.BudgetGuard") as budget_class:
+                    budget_class.return_value.check.return_value = self.allowance
+                    with patch("vision.gateway.httpx.post", return_value=response):
+                        with patch("vision.gateway.append_event") as audit:
+                            call_model(
+                                "nemotron",
+                                [{"role": "user", "content": "Hello"}],
+                                "vision",
+                            )
+        self.assertEqual(audit.call_args.kwargs["route"], "nemotron")
+        self.assertEqual(audit.call_args.kwargs["cost"], 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

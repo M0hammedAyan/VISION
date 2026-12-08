@@ -1,0 +1,22 @@
+currency: USD
+budget_duration: 1mo
+audit_path: ../data/audit.jsonl
+
+providers:
+  openrouter:
+    routes:
+      - cloud
+      - nemotron
+    monthly_cap_usd: 0.00
+    max_output_tokens: 1024
+    max_input_tokens: 163840
+    input_cost_per_million_tokens_usd: 0.00
+    output_cost_per_million_tokens_usd: 0.00
+  ollama:
+    routes:
+      - local
+    monthly_cap_usd: 0.00
+    max_output_tokens: 512
+    max_input_tokens: 8192
+    input_cost_per_million_tokens_usd: 0.00
+    output_cost_per_million_tokens_usd: 0.00

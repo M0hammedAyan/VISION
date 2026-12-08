@@ -1,0 +1,50 @@
+stt:
+  model: small
+  device: cpu
+  compute_type: int8
+  sample_rate: 16000
+  push_to_talk_key: space
+
+agents:
+  vision:
+    model_path: data/voices/en_US-lessac-medium.onnx
+    speed: 1.00
+    pitch_semitones: 0
+    noise_scale: 0.667
+    noise_w_scale: 0.80
+  jarvis:
+    model_path: data/voices/en_US-ryan-medium.onnx
+    speed: 0.94
+    pitch_semitones: -2
+    noise_scale: 0.667
+    noise_w_scale: 0.80
+  friday:
+    model_path: data/voices/en_US-amy-medium.onnx
+    speed: 1.06
+    pitch_semitones: 2
+    noise_scale: 0.667
+    noise_w_scale: 0.80
+  edith:
+    model_path: data/voices/en_US-hfc_female-medium.onnx
+    speed: 1.00
+    pitch_semitones: 1
+    noise_scale: 0.667
+    noise_w_scale: 0.80
+  dume:
+    model_path: data/voices/en_US-hfc_male-medium.onnx
+    speed: 0.98
+    pitch_semitones: -1
+    noise_scale: 0.667
+    noise_w_scale: 0.80
+  ultron:
+    model_path: data/voices/en_US-joe-medium.onnx
+    speed: 0.92
+    pitch_semitones: -3
+    noise_scale: 0.667
+    noise_w_scale: 0.80
+  u:
+    model_path: data/voices/en_US-kristin-medium.onnx
+    speed: 1.08
+    pitch_semitones: 3
+    noise_scale: 0.667
+    noise_w_scale: 0.80

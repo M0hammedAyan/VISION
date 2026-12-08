@@ -1,0 +1,105 @@
+tiers:
+  - auto
+  - logged
+  - approval
+default_tier: approval
+
+agents:
+  vision:
+    llm_completion: logged
+    stt: auto
+    tts: auto
+    memory_read: auto
+    memory_write: logged
+    memory_propose: logged
+    memory_approve: logged
+    memory_share: approval
+    file_read: logged
+    file_write: approval
+    web_search: logged
+    shell_exec: approval
+    tool_exec: approval
+  jarvis:
+    llm_completion: logged
+    stt: auto
+    tts: auto
+    memory_read: auto
+    memory_write: logged
+    memory_propose: logged
+    memory_approve: approval
+    memory_share: approval
+    file_read: logged
+    file_write: approval
+    web_search: logged
+    shell_exec: approval
+    tool_exec: approval
+  friday:
+    llm_completion: logged
+    stt: auto
+    tts: auto
+    memory_read: auto
+    memory_write: logged
+    memory_propose: logged
+    memory_approve: approval
+    memory_share: approval
+    file_read: logged
+    file_write: approval
+    web_search: logged
+    shell_exec: approval
+    tool_exec: approval
+  edith:
+    llm_completion: logged
+    stt: auto
+    tts: auto
+    memory_read: auto
+    memory_write: logged
+    memory_propose: logged
+    memory_approve: approval
+    memory_share: approval
+    file_read: logged
+    file_write: approval
+    web_search: logged
+    shell_exec: approval
+    tool_exec: approval
+  dume:
+    llm_completion: logged
+    stt: auto
+    tts: auto
+    memory_read: auto
+    memory_write: logged
+    memory_propose: logged
+    memory_approve: approval
+    memory_share: approval
+    file_read: logged
+    file_write: approval
+    web_search: logged
+    shell_exec: approval
+    tool_exec: approval
+  ultron:
+    llm_completion: logged
+    stt: auto
+    tts: auto
+    memory_read: auto
+    memory_write: logged
+    memory_propose: logged
+    memory_approve: approval
+    memory_share: approval
+    file_read: logged
+    file_write: approval
+    web_search: logged
+    shell_exec: approval
+    tool_exec: approval
+  u:
+    llm_completion: logged
+    stt: auto
+    tts: auto
+    memory_read: auto
+    memory_write: logged
+    memory_propose: logged
+    memory_approve: approval
+    memory_share: approval
+    file_read: logged
+    file_write: approval
+    web_search: logged
+    shell_exec: approval
+    tool_exec: approval

@@ -1,1 +1,66 @@
-# VISION
+# Project VISION
+
+VISION is a local-first foundation for a personal multi-agent AI. This stage provides infrastructure only; no agents are implemented.
+
+## Requirements
+
+- Windows 11 with Python 3.11 or 3.12
+- Ollama with `qwen3.5:4b-q4_K_M` available
+- A virtual environment and packages from `requirements.txt`
+
+## Initial setup
+
+From the repository root in PowerShell:
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+If `.venv` already exists, activate it rather than recreating it. Secrets are stored in Windows Credential Manager; add a provider key with `python -m vision.secrets_cli set OPENROUTER_API_KEY`. The command prompts without echoing the secret.
+
+## Run
+
+Start the local gateway with `.\scripts\start_gateway.ps1`. The local route uses Ollama; `cloud` routes to OpenRouter's free Gemma 4 variant, and `nemotron` is a second free OpenRouter route. Both fall back to local Ollama. To run the foundation checks:
+
+```powershell
+python -m vision.selftest
+```
+
+The standard self-test runs the offline unit tests and verifies the config and audit chain. It does not send model requests. For real routed requests through the running proxy, store both credentials with `python -m vision.secrets_cli set LITELLM_MASTER_KEY` and `python -m vision.secrets_cli set OPENROUTER_API_KEY`, then run `python -m vision.selftest --live`; this makes one local, one Gemma, and one Nemotron call. The `:free` model variants have zero token pricing but are rate-limited and their availability can change.
+
+Local inference is serialized so the gateway and voice engine do not run local models concurrently. Whisper runs on CPU (`small`, int8); Ollama remains configured to use one model. See [docs/benchmarks.md](docs/benchmarks.md) for the recorded Qwen3.5 4B Q4_K_M measurement.
+
+## Voice
+
+Install the voice dependencies with `python -m pip install -r requirements.txt`, then download the configured Piper model files with `.\scripts\download_voices.ps1`. The first `listen()` call downloads faster-whisper's `small` model into ignored `data\whisper\`. Press and hold Space to record, then release to transcribe. `listen(audio_path=...)` transcribes an existing recording. Both speech operations are audited without storing speech text.
+
+`config/voices.yaml` maps each agent to its own medium-quality Piper voice: vision—Lessac, jarvis—Ryan, friday—Amy, edith—HFC Female, dume—HFC Male, ultron—Joe, and u—Kristin. Per-agent speed and pitch settings are applied locally. Piper's Python package provides Windows x64 wheels; if its install fails on this machine, use the official Piper release binary instead.
+
+## Permissions
+
+`config/permissions.yaml` maps tools per agent to `auto`, `logged`, or `approval`. `vision.permissions.check_permission(agent, tool)` returns whether the action may proceed; approval-tier actions require an explicit `y` response and default to denial if no interactive input is available. Unknown agents and tools default to `approval`. Each permission decision is written to the hash-chained audit log. Gateway, STT, and TTS entry points enforce their configured tiers; new tool integrations should call this middleware before execution.
+
+## Spending limits
+
+`config/limits.yaml` sets a strict $0.00 UTC-month cap for both OpenRouter free routes and local Ollama. The free route token rates are configured as $0.00; provider-reported costs are still recorded and can block later calls if nonzero. The guard reads `data/audit.jsonl` and fails closed if a relevant audit record is malformed.
+
+## Audit log
+
+Model calls and tool/permission actions are appended to `data/audit.jsonl`. Each JSONL record is linked to the preceding record by SHA-256; verify the chain with:
+
+```powershell
+python -m vision.audit verify
+```
+
+Audit records contain metadata and short reasons, never prompts or API key values.
+
+## Layout
+
+- `vision/` — Python infrastructure package
+- `config/` — permissions, limits, and voice profiles
+- `data/` — local databases and audit records (ignored by Git)
+- `tests/` — foundation tests
+- `docs/` — setup and benchmark documentation
+- `scripts/` — Windows startup helpers

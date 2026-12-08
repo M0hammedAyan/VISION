@@ -1,0 +1,24 @@
+model_list:
+  - model_name: cloud
+    litellm_params:
+      model: openrouter/google/gemma-4-26b-a4b-it:free
+      api_key: os.environ/OPENROUTER_API_KEY
+
+  - model_name: nemotron
+    litellm_params:
+      model: openrouter/nvidia/nemotron-3.5-super-vl:free
+      api_key: os.environ/OPENROUTER_API_KEY
+
+  - model_name: local
+    litellm_params:
+      model: ollama_chat/qwen3.5:4b-q4_K_M
+      api_base: http://localhost:11434
+      num_ctx: 8192
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+
+litellm_settings:
+  fallbacks:
+    - cloud: [local]
+    - nemotron: [local]
