@@ -33,6 +33,11 @@ class BriefingTests(unittest.TestCase):
             ]
         )
         self.audit = Mock()
+        self.permission_patch = patch(
+            "vision.briefing.check_permission", return_value=True
+        )
+        self.permission_patch.start()
+        self.addCleanup(self.permission_patch.stop)
         self.service = BriefingService(
             searcher=self.searcher,
             model_call=self.model_call,
@@ -75,6 +80,15 @@ class BriefingTests(unittest.TestCase):
         system_prompt = self.model_call.call_args.args[1][0]["content"]
         self.assertIn("Give no advice", system_prompt)
         self.assertIn("not investment advice", result)
+
+    def test_web_search_permission_denial_prevents_search(self):
+        with patch("vision.briefing.check_permission", return_value=False) as permission:
+            with self.assertRaisesRegex(BriefingError, "permission was denied"):
+                self.service.create("tech")
+
+        permission.assert_called_once_with("vision", "web_search")
+        self.searcher.assert_not_called()
+        self.model_call.assert_not_called()
 
     def test_uncited_and_unknown_source_lines_are_omitted(self):
         self.model_call.return_value = completion(

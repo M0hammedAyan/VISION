@@ -13,6 +13,7 @@ from vision.audit import append_event
 from vision.control import GLOBAL_KILL_SWITCH, KillSwitch
 from vision.gateway import GatewayCancelledError, GatewayError, call_model
 from vision.persona import load_vision_persona
+from vision.permissions import check_permission
 
 BriefingKind = Literal["tech", "market"]
 SEARCH_QUERIES: dict[BriefingKind, str] = {
@@ -82,6 +83,8 @@ class BriefingService:
         """Return a brief sourced summary, or raise an explicit error."""
         if self.kill_switch.is_stopped:
             raise BriefingError("VISION is stopped; say or type `resume`.")
+        if not check_permission("vision", "web_search"):
+            raise BriefingError("Web search permission was denied.")
         query = SEARCH_QUERIES[kind]
         try:
             results = self.searcher(query)
