@@ -1,6 +1,8 @@
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -84,41 +86,75 @@ class GatewayServerStartupTests(unittest.TestCase):
             observed_config["admin_ui"] = env["DISABLE_ADMIN_UI"]
             return 0
 
+        output = StringIO()
         with patch.dict(os.environ, environment, clear=True):
             with patch(
                 "vision.gateway_server.subprocess.call",
                 side_effect=inspect_command,
             ):
-                self.assertEqual(main(), 0)
+                with redirect_stdout(output):
+                    self.assertEqual(main(), 0)
 
         general_settings = observed_config["config"]["general_settings"]
         self.assertNotIn("database_url", general_settings)
         self.assertNotIn("store_model_in_db", general_settings)
         self.assertEqual(observed_config["admin_ui"], "true")
         self.assertFalse(observed_config["path"].exists())
+        self.assertEqual(output.getvalue(), "")
         self.load_secrets.assert_called_once_with(
             required=("LITELLM_MASTER_KEY",)
         )
 
-    def test_partial_database_credentials_stop_and_name_missing_secret(self):
-        cases = (
-            ({"DATABASE_URL": "postgres-secret"}, "LITELLM_SALT_KEY"),
-            ({"LITELLM_SALT_KEY": "salt-secret"}, "DATABASE_URL"),
+    def test_salt_without_database_warns_and_starts_without_database(self):
+        environment = {
+            "LITELLM_MASTER_KEY": "master-secret",
+            "LITELLM_SALT_KEY": "salt-secret",
+        }
+        observed_config = {}
+
+        def inspect_command(command, *, cwd, env):
+            config_path = Path(command[command.index("--config") + 1])
+            observed_config["path"] = config_path
+            observed_config["config"] = yaml.safe_load(
+                config_path.read_text(encoding="utf-8")
+            )
+            observed_config["admin_ui"] = env["DISABLE_ADMIN_UI"]
+            return 0
+
+        output = StringIO()
+        with patch.dict(os.environ, environment, clear=True):
+            with patch(
+                "vision.gateway_server.subprocess.call",
+                side_effect=inspect_command,
+            ):
+                with redirect_stdout(output):
+                    self.assertEqual(main(), 0)
+
+        general_settings = observed_config["config"]["general_settings"]
+        self.assertNotIn("database_url", general_settings)
+        self.assertNotIn("store_model_in_db", general_settings)
+        self.assertEqual(observed_config["admin_ui"], "true")
+        self.assertFalse(observed_config["path"].exists())
+        self.assertEqual(
+            output.getvalue(),
+            "Warning: LITELLM_SALT_KEY is set but unused because "
+            "DATABASE_URL is absent.\n",
         )
-        for supplied, missing in cases:
-            with self.subTest(missing=missing):
-                environment = {"LITELLM_MASTER_KEY": "master-secret"}
-                environment.update(supplied)
-                with patch.dict(os.environ, environment, clear=True):
-                    with patch("vision.gateway_server.subprocess.call") as call:
-                        with self.assertRaisesRegex(
-                            SecretStoreError,
-                            rf"Missing {missing}.*vision\.secrets_cli set {missing}",
-                        ) as failure:
-                            main()
-                call.assert_not_called()
-                self.assertNotIn("postgres-secret", str(failure.exception))
-                self.assertNotIn("salt-secret", str(failure.exception))
+
+    def test_database_without_salt_stops_and_names_missing_secret(self):
+        environment = {
+            "LITELLM_MASTER_KEY": "master-secret",
+            "DATABASE_URL": "postgres-secret",
+        }
+        with patch.dict(os.environ, environment, clear=True):
+            with patch("vision.gateway_server.subprocess.call") as call:
+                with self.assertRaisesRegex(
+                    SecretStoreError,
+                    r"Missing LITELLM_SALT_KEY.*vision\.secrets_cli set LITELLM_SALT_KEY",
+                ) as failure:
+                    main()
+        call.assert_not_called()
+        self.assertNotIn("postgres-secret", str(failure.exception))
 
 
 if __name__ == "__main__":

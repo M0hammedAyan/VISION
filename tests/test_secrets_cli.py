@@ -26,6 +26,20 @@ class SecretsCliTests(unittest.TestCase):
         self.assertIn("OPENROUTER_API_KEY: set", output.getvalue())
         self.assertNotIn("not-for-output", output.getvalue())
 
+    def test_delete_removes_named_secret_without_printing_values(self):
+        output = io.StringIO()
+        with patch("vision.secrets_cli.delete_secret") as delete:
+            with redirect_stdout(output):
+                result = main(["delete", "DATABASE_URL"])
+
+        self.assertEqual(result, 0)
+        delete.assert_called_once_with("DATABASE_URL")
+        self.assertIn(
+            "Deleted DATABASE_URL from Windows Credential Manager.",
+            output.getvalue(),
+        )
+        self.assertNotIn("postgres-secret", output.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

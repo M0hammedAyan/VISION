@@ -37,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "check":
             state = "set" if get_secret(args.name) else "not set"
             print(f"{args.name}: {state}")
-        else:
+        elif args.command == "delete":
             delete_secret(args.name)
             print(f"Deleted {args.name} from Windows Credential Manager.")
     except (SecretStoreError, ValueError) as exc:

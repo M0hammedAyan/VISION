@@ -15,24 +15,25 @@ from vision.secrets import SecretStoreError, load_runtime_secrets
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 LITELLM_EXECUTABLE = PROJECT_ROOT / ".venv" / "Scripts" / "litellm.exe"
 CONFIG_FILE = PROJECT_ROOT / "config.yaml"
-DATABASE_CREDENTIALS = ("DATABASE_URL", "LITELLM_SALT_KEY")
 
 
 def _database_credentials_present() -> bool:
-    present = {
-        name: bool(os.environ.get(name, "").strip())
-        for name in DATABASE_CREDENTIALS
-    }
-    if all(present.values()):
+    database_url_present = bool(os.environ.get("DATABASE_URL", "").strip())
+    salt_key_present = bool(os.environ.get("LITELLM_SALT_KEY", "").strip())
+    if database_url_present and salt_key_present:
         return True
-    if not any(present.values()):
+    if not database_url_present:
+        if salt_key_present:
+            print(
+                "Warning: LITELLM_SALT_KEY is set but unused because "
+                "DATABASE_URL is absent."
+            )
         return False
 
-    missing = next(name for name, is_present in present.items() if not is_present)
     raise SecretStoreError(
         "PostgreSQL and the Admin UI require both DATABASE_URL and "
-        f"LITELLM_SALT_KEY. Missing {missing}. Set it with: "
-        f"python -m vision.secrets_cli set {missing}"
+        "LITELLM_SALT_KEY. Missing LITELLM_SALT_KEY. Set it with: "
+        "python -m vision.secrets_cli set LITELLM_SALT_KEY"
     )
 
 
