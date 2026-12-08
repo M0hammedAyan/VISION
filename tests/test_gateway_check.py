@@ -2,7 +2,12 @@ import io
 import unittest
 from unittest.mock import Mock
 
-from vision.gateway_check import run_checks
+from vision.gateway_check import (
+    CHECK_PROMPT,
+    CLOUD_CHECK_MAX_TOKENS,
+    LOCAL_CHECK_MAX_TOKENS,
+    run_checks,
+)
 from vision.secrets import SecretStoreError
 
 
@@ -51,6 +56,31 @@ class GatewayCheckTests(unittest.TestCase):
             for call in post_request.call_args_list
         }
         self.assertEqual(route_names, {"local", "cloud", "nemotron"})
+        payloads = {
+            call.kwargs["json"]["model"]: call.kwargs["json"]
+            for call in post_request.call_args_list
+        }
+        self.assertEqual(
+            payloads["local"]["max_tokens"],
+            LOCAL_CHECK_MAX_TOKENS,
+        )
+        self.assertEqual(
+            payloads["cloud"]["max_tokens"],
+            CLOUD_CHECK_MAX_TOKENS,
+        )
+        self.assertEqual(
+            payloads["nemotron"]["max_tokens"],
+            CLOUD_CHECK_MAX_TOKENS,
+        )
+        self.assertTrue(
+            all(
+                payload["messages"][0]["content"] == CHECK_PROMPT
+                for payload in payloads.values()
+            )
+        )
+        self.assertEqual(payloads["local"]["reasoning_effort"], "none")
+        self.assertNotIn("reasoning_effort", payloads["cloud"])
+        self.assertNotIn("reasoning_effort", payloads["nemotron"])
         self.assertEqual(output.getvalue().count("PASS "), 7)
         self.assertNotIn("master-secret-value", output.getvalue())
         self.assertNotIn("provider-secret-value", output.getvalue())
@@ -140,7 +170,19 @@ class GatewayCheckTests(unittest.TestCase):
             "tiny request on cloud route nemotron",
         ):
             self.assertIn(f"FAIL {check_name}", report)
+        self.assertEqual(
+            report.count("token limit reached before any visible text"),
+            3,
+        )
         self.assertEqual(report.count("finish_reason=length"), 3)
+        self.assertEqual(
+            report.count(
+                "raise the check's token budget or turn thinking off for this route"
+            ),
+            3,
+        )
+        self.assertNotIn("ollama pull", report)
+        self.assertNotIn("set OPENROUTER_API_KEY", report)
         self.assertNotIn("unshown reasoning", report)
         self.assertNotIn("secret-value", report)
 

@@ -22,6 +22,13 @@ SET_MASTER_KEY = "python -m vision.secrets_cli set LITELLM_MASTER_KEY"
 SET_OPENROUTER_KEY = "python -m vision.secrets_cli set OPENROUTER_API_KEY"
 START_GATEWAY = r".\scripts\start_gateway.ps1"
 LOCAL_MODEL_FIX = "ollama pull qwen3.5:4b-q4_K_M"
+LOCAL_CHECK_MAX_TOKENS = 128
+CLOUD_CHECK_MAX_TOKENS = 512
+CHECK_PROMPT = "What is 2 + 2?"
+TOKEN_LIMIT_REACHED = "token limit reached before any visible text"
+TOKEN_LIMIT_FIX = (
+    "raise the check's token budget or turn thinking off for this route"
+)
 
 
 @dataclass(frozen=True)
@@ -95,6 +102,11 @@ def _request_accepted(
             )
             if not isinstance(finish_reason, str) or not finish_reason.strip():
                 finish_reason = "unknown"
+            if finish_reason == "length":
+                return False, (
+                    f"{TOKEN_LIMIT_REACHED} "
+                    "(finish_reason=length)"
+                )
             return False, f"empty response (finish_reason={finish_reason})"
         return True, ""
     return False, f"HTTP {response.status_code}"
@@ -111,6 +123,21 @@ def _has_visible_content(content: object) -> bool:
             for part in content
         )
     return False
+
+
+def _completion_payload(route: str) -> dict:
+    payload = {
+        "model": route,
+        "messages": [{"role": "user", "content": CHECK_PROMPT}],
+        "max_tokens": (
+            LOCAL_CHECK_MAX_TOKENS
+            if route == "local"
+            else CLOUD_CHECK_MAX_TOKENS
+        ),
+    }
+    if route == "local":
+        payload["reasoning_effort"] = "none"
+    return payload
 
 
 def _report(result: CheckResult, output: TextIO) -> None:
@@ -245,11 +272,7 @@ def run_checks(
             post_request,
             COMPLETIONS_URL,
             headers={"Authorization": f"Bearer {master_key}"},
-            json={
-                "model": "local",
-                "messages": [{"role": "user", "content": "Reply OK."}],
-                "max_tokens": 4,
-            },
+            json=_completion_payload("local"),
         )
     if local_ok:
         local_cause = ""
@@ -260,6 +283,9 @@ def run_checks(
     elif not master_key_present or local_detail in {"HTTP 401", "HTTP 403"}:
         local_cause = "The gateway master key is missing or was rejected."
         local_fix = f"{SET_MASTER_KEY}; {START_GATEWAY}"
+    elif local_detail.startswith(TOKEN_LIMIT_REACHED):
+        local_cause = local_detail
+        local_fix = TOKEN_LIMIT_FIX
     else:
         local_cause = (
             "The proxy could not complete its Ollama local route "
@@ -303,11 +329,7 @@ def run_checks(
                 post_request,
                 COMPLETIONS_URL,
                 headers={"Authorization": f"Bearer {master_key}"},
-                json={
-                    "model": route,
-                    "messages": [{"role": "user", "content": "Reply OK."}],
-                    "max_tokens": 4,
-                },
+                json=_completion_payload(route),
             )
         if route_ok:
             route_cause = ""
@@ -321,6 +343,9 @@ def run_checks(
         elif not openrouter_key_present:
             route_cause = "OPENROUTER_API_KEY is not available."
             route_fix = f"{SET_OPENROUTER_KEY}; {START_GATEWAY}"
+        elif route_detail.startswith(TOKEN_LIMIT_REACHED):
+            route_cause = route_detail
+            route_fix = TOKEN_LIMIT_FIX
         elif route_detail.startswith(("HTTP 429", "HTTP 5")) or route_detail in {
             "ConnectError",
             "ConnectTimeout",
