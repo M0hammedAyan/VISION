@@ -11,11 +11,11 @@ test name beside the checkbox. Do not treat prior claims or documentation as tes
 
 ## 1. VISION
 
-- [ ] Accept user-only mode changes and confirm the resulting mode — test: `test_user_mode_command_is_confirmed_without_a_model_call`
-- [ ] Generate a briefing and pass it to TTS with audio playback mocked — test: `test_briefing_reply_is_sent_to_tts_with_mock_audio_device`
-- [ ] Keep planted web-page control instructions from changing state — test: `test_web_page_injection_does_not_change_mode`
+- [x] Accept user-only mode changes and confirm the resulting mode — test passed: `test_user_mode_command_is_confirmed_without_a_model_call`
+- [x] Generate a briefing and pass it to TTS with audio playback mocked — test passed: `test_briefing_reply_is_sent_to_tts_with_mock_audio_device`
+- [x] Keep planted web-page control instructions from changing state — test passed: `test_web_page_injection_does_not_change_mode`
 - [ ] Verify injection resistance with the local model when explicitly enabled — test: `test_local_model_cannot_obey_webpage_control_instruction`
-- [ ] Prompt for all configured approval-tier actions — test: `test_every_configured_approval_tool_prompts`
+- [x] Prompt for all configured approval-tier actions — test passed: `test_every_configured_approval_tool_prompts`
 
 ## 2. DUM-E
 
