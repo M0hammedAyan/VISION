@@ -18,7 +18,19 @@ py -3.11 -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-If `.venv` already exists, activate it rather than recreating it. Secrets are stored in Windows Credential Manager; add a provider key with `python -m vision.secrets_cli set OPENROUTER_API_KEY`. The command prompts without echoing the secret.
+If `.venv` already exists, activate it rather than recreating it. Secrets are stored in Windows Credential Manager; each `set` command prompts without echoing the secret.
+
+### LiteLLM Admin UI database
+
+The Admin UI requires a running PostgreSQL server. This project’s proxy now requires the database connection and salt key at startup. Create a dedicated PostgreSQL role and database named `litellm`, then store the connection URL and a stable salt key in Windows Credential Manager:
+
+```powershell
+python -m vision.secrets_cli set DATABASE_URL
+python -m vision.secrets_cli set LITELLM_SALT_KEY
+python -m vision.secrets_cli set LITELLM_MASTER_KEY
+```
+
+For `DATABASE_URL`, enter `postgresql://litellm:<password>@127.0.0.1:5432/litellm`, replacing `<password>` with the role password. Use a URL-safe password or percent-encode reserved characters. Generate a long random `LITELLM_SALT_KEY` and keep it unchanged; LiteLLM uses it to protect credentials saved through the UI. The proxy loads these values at startup, and `config.yaml` references environment-variable names only. Check that the values are present without displaying them using `python -m vision.secrets_cli check DATABASE_URL` (and the same command for the other secret names).
 
 ## Run
 

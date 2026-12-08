@@ -12,6 +12,17 @@ class LoadRuntimeSecretsTests(unittest.TestCase):
                 load_runtime_secrets(required=("LITELLM_MASTER_KEY",))
             self.assertEqual(os.environ["LITELLM_MASTER_KEY"], "test-value")
 
+    def test_loads_database_credentials_from_secret_store(self):
+        names = {"DATABASE_URL", "LITELLM_SALT_KEY"}
+        with patch.dict(os.environ, {name: "" for name in names}):
+            with patch(
+                "vision.secrets.get_secret",
+                side_effect=lambda name: f"stored-{name}",
+            ):
+                load_runtime_secrets(required=names)
+            for name in names:
+                self.assertEqual(os.environ[name], f"stored-{name}")
+
     def test_missing_required_secret_fails_explicitly(self):
         with patch.dict(os.environ, {"LITELLM_MASTER_KEY": ""}):
             with patch("vision.secrets.get_secret", return_value=None):

@@ -100,6 +100,11 @@ class GatewayAuditTests(unittest.TestCase):
             config["litellm_settings"]["fallbacks"],
             [{"cloud": ["local"]}, {"nemotron": ["local"]}],
         )
+        self.assertEqual(
+            config["general_settings"]["database_url"],
+            "os.environ/DATABASE_URL",
+        )
+        self.assertIs(config["general_settings"]["store_model_in_db"], True)
         limits_path = Path(__file__).parents[1] / "config" / "limits.yaml"
         with limits_path.open("r", encoding="utf-8") as limits_file:
             limits = yaml.safe_load(limits_file)

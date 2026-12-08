@@ -19,7 +19,9 @@ def main() -> int:
     if not CONFIG_FILE.is_file():
         raise FileNotFoundError(f"LiteLLM configuration not found: {CONFIG_FILE}")
 
-    load_runtime_secrets(required=("LITELLM_MASTER_KEY",))
+    load_runtime_secrets(
+        required=("DATABASE_URL", "LITELLM_MASTER_KEY", "LITELLM_SALT_KEY")
+    )
     command = [
         str(LITELLM_EXECUTABLE),
         "--config",

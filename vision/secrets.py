@@ -6,7 +6,14 @@ import os
 from typing import Iterable
 
 SERVICE_NAME = "ProjectVISION"
-SECRET_NAMES = frozenset({"OPENROUTER_API_KEY", "LITELLM_MASTER_KEY"})
+SECRET_NAMES = frozenset(
+    {
+        "DATABASE_URL",
+        "LITELLM_MASTER_KEY",
+        "LITELLM_SALT_KEY",
+        "OPENROUTER_API_KEY",
+    }
+)
 
 
 class SecretStoreError(RuntimeError):
