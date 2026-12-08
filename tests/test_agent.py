@@ -496,7 +496,7 @@ class VisionAgentTests(unittest.TestCase):
             )
             with patch("vision.mode.append_event"):
                 reply = agent.handle_message(
-                    IncomingMessage("Vision, go private", "user_text")
+                    IncomingMessage("go private", "user_text")
                 )
         self.assertEqual(reply.text, "Mode set to PRIVATE.")
         self.model_call.assert_not_called()

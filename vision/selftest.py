@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -85,12 +86,20 @@ def _run_live_gateway_checks() -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument(
         "--live",
         action="store_true",
         help="Send one local, Gemma, and Nemotron request through the running gateway.",
     )
+    checks.add_argument(
+        "--local-integration",
+        action="store_true",
+        help="Also run the local-model web-injection integration test.",
+    )
     args = parser.parse_args(argv)
+    if args.local_integration:
+        os.environ["VISION_RUN_LOCAL_INTEGRATION"] = "1"
 
     try:
         _check_configuration()

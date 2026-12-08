@@ -1,6 +1,8 @@
+from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
+import yaml
 from vision.constants import AGENT_IDS
 from vision.permissions import check_permission, permission_tier
 
@@ -38,6 +40,28 @@ class PermissionTests(unittest.TestCase):
                 self.assertTrue(check_permission("jarvis", "shell_exec"))
         self.assertEqual(audit.call_args.kwargs["result"], "success")
         self.assertIn("User approved", audit.call_args.kwargs["reason"])
+
+    def test_every_configured_approval_tool_prompts(self):
+        config_path = Path(__file__).parents[1] / "config" / "permissions.yaml"
+        config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        approval_actions = [
+            (agent, tool)
+            for agent, tools in config["agents"].items()
+            for tool, tier in tools.items()
+            if tier == "approval"
+        ]
+        with patch("builtins.input", return_value="no") as prompt:
+            with patch("vision.permissions.append_event"):
+                for agent, tool in approval_actions:
+                    self.assertFalse(check_permission(agent, tool))
+
+        self.assertEqual(
+            prompt.call_args_list,
+            [
+                call(f"Allow {agent} to run {tool}? [y/N]: ")
+                for agent, tool in approval_actions
+            ],
+        )
 
 
 if __name__ == "__main__":
