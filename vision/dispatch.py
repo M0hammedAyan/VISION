@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from time import monotonic
 from typing import Literal, Mapping, Protocol
 
 from vision.audit import append_event
+from vision.budget import BudgetError, BudgetGuard, estimate_tokens
 from vision.messages import IncomingMessage, MessageSource, is_user_source
+from vision.permissions import check_permission
 from vision.voice import speak
 
 TaskStatus = Literal["pending", "running", "completed", "cancelled", "blocked", "error"]
@@ -115,7 +118,12 @@ class StubAgent:
         self.speak_fn = speak_fn
         self.work_delay_seconds = work_delay_seconds
 
-    def run_task(self, task: TaskMessage, cancel_event=None) -> ResultMessage:
+    def run_task(
+        self,
+        task: TaskMessage,
+        cancel_event=None,
+        timeout_seconds: float | None = None,
+    ) -> ResultMessage:
         if task.to_agent != self.agent_id:
             raise ValueError("Task recipient does not match this stub agent.")
         if task.source != "agent":
@@ -128,6 +136,19 @@ class StubAgent:
             "agent",
             "running",
         )
+        if (
+            timeout_seconds is not None
+            and self.work_delay_seconds > timeout_seconds
+        ):
+            return ResultMessage(
+                running.task_id,
+                running.from_agent,
+                running.to_agent,
+                running.instruction,
+                running.source,
+                "blocked",
+                error="Task exceeds the configured time limit.",
+            )
         if cancel_event is not None and cancel_event.wait(self.work_delay_seconds):
             return ResultMessage(
                 running.task_id,
@@ -181,6 +202,7 @@ class TaskDispatcher:
         *,
         agents: Mapping[str, StubAgent] | None = None,
         audit_fn=append_event,
+        budget_guard: BudgetGuard | None = None,
     ) -> None:
         self.agents = dict(agents) if agents is not None else {
             agent_id: StubAgent(agent_id, memory)
@@ -189,6 +211,7 @@ class TaskDispatcher:
         if set(self.agents) != set(STUB_ROLES):
             raise ValueError("Stub registry must contain every configured stub agent.")
         self.audit_fn = audit_fn
+        self.budget_guard = budget_guard or BudgetGuard()
 
     @staticmethod
     def choose_agent(instruction: str) -> str:
@@ -211,6 +234,7 @@ class TaskDispatcher:
         target: str,
         instruction: str,
         requester_source: MessageSource,
+        estimated_cost_usd: float = 0.0,
     ) -> ResultMessage:
         if not is_user_source(requester_source):
             self._audit(
@@ -224,6 +248,34 @@ class TaskDispatcher:
             raise ValueError("Task instruction cannot be empty.")
         if target not in self.agents:
             raise ValueError(f"Unknown stub agent: {target!r}.")
+        agent = self.agents[target]
+        try:
+            allowance = self.budget_guard.check_agent(
+                target,
+                estimate_tokens(instruction),
+                estimated_time_seconds=agent.work_delay_seconds,
+                estimated_cost_usd=estimated_cost_usd,
+            )
+        except (BudgetError, ValueError) as exc:
+            self._audit(
+                agent="vision",
+                model=f"dispatcher-to-{target}",
+                result="blocked",
+                reason=f"Agent task blocked by configured caps ({type(exc).__name__}).",
+            )
+            return self._blocked_result(target, instruction, str(exc))
+        if not check_permission(target, "agent_dispatch"):
+            self._audit(
+                agent="vision",
+                model=f"dispatcher-to-{target}",
+                result="blocked",
+                reason="Agent dispatch permission was denied.",
+            )
+            return self._blocked_result(
+                target,
+                instruction,
+                "Agent dispatch permission was denied.",
+            )
         task = TaskMessage(
             task_id=str(uuid.uuid4()),
             from_agent="vision",
@@ -237,7 +289,19 @@ class TaskDispatcher:
             result="success",
             reason="Agent task dispatched; task content omitted.",
         )
-        result = self.agents[target].run_task(task)
+        started = monotonic()
+        result = agent.run_task(task, timeout_seconds=allowance.max_time_seconds)
+        elapsed = monotonic() - started
+        if elapsed > allowance.max_time_seconds and result.status == "completed":
+            result = ResultMessage(
+                result.task_id,
+                result.from_agent,
+                result.to_agent,
+                result.instruction,
+                result.source,
+                "blocked",
+                error="Task exceeded the configured time limit.",
+            )
         audit_result = "success" if result.status == "completed" else "blocked"
         self._audit(
             agent=target,
@@ -257,6 +321,39 @@ class TaskDispatcher:
             raise ValueError("Agent-to-agent messages must use configured stub agents.")
         if not instruction.strip():
             raise ValueError("Agent message cannot be empty.")
+        target = self.agents[to_agent]
+        try:
+            allowance = self.budget_guard.check_agent(
+                to_agent,
+                estimate_tokens(instruction),
+                estimated_time_seconds=target.work_delay_seconds,
+            )
+        except (BudgetError, ValueError) as exc:
+            self._audit(
+                agent=from_agent,
+                model=f"stub-{from_agent}-to-{to_agent}",
+                result="blocked",
+                reason=f"Agent message blocked by configured caps ({type(exc).__name__}).",
+            )
+            return self._blocked_agent_result(
+                from_agent,
+                to_agent,
+                instruction,
+                str(exc),
+            )
+        if not check_permission(from_agent, "agent_dispatch"):
+            self._audit(
+                agent=from_agent,
+                model=f"stub-{from_agent}-to-{to_agent}",
+                result="blocked",
+                reason="Agent dispatch permission was denied.",
+            )
+            return self._blocked_agent_result(
+                from_agent,
+                to_agent,
+                instruction,
+                "Agent dispatch permission was denied.",
+            )
         task = TaskMessage(
             task_id=str(uuid.uuid4()),
             from_agent=from_agent,
@@ -270,7 +367,19 @@ class TaskDispatcher:
             result="success",
             reason="Agent-to-agent message sent; content omitted.",
         )
-        result = self.agents[to_agent].run_task(task)
+        started = monotonic()
+        result = target.run_task(task, timeout_seconds=allowance.max_time_seconds)
+        elapsed = monotonic() - started
+        if elapsed > allowance.max_time_seconds and result.status == "completed":
+            result = ResultMessage(
+                result.task_id,
+                result.from_agent,
+                result.to_agent,
+                result.instruction,
+                result.source,
+                "blocked",
+                error="Task exceeded the configured time limit.",
+            )
         self._audit(
             agent=to_agent,
             model=f"stub-{to_agent}",
@@ -278,6 +387,35 @@ class TaskDispatcher:
             reason=f"Agent message returned status={result.status}; content omitted.",
         )
         return result
+
+    @staticmethod
+    def _blocked_result(target: str, instruction: str, reason: str) -> ResultMessage:
+        return ResultMessage(
+            str(uuid.uuid4()),
+            target,
+            "vision",
+            instruction.strip(),
+            "agent",
+            "blocked",
+            error=reason,
+        )
+
+    @staticmethod
+    def _blocked_agent_result(
+        from_agent: str,
+        to_agent: str,
+        instruction: str,
+        reason: str,
+    ) -> ResultMessage:
+        return ResultMessage(
+            str(uuid.uuid4()),
+            to_agent,
+            from_agent,
+            instruction.strip(),
+            "agent",
+            "blocked",
+            error=reason,
+        )
 
     def _audit(self, *, agent: str, model: str, result: str, reason: str) -> None:
         self.audit_fn(

@@ -72,7 +72,7 @@ Install the voice dependencies with `python -m pip install -r requirements.txt`,
 
 ## Spending limits
 
-`config/limits.yaml` sets a strict $0.00 UTC-month cap for both OpenRouter free routes and local Ollama. The free route token rates are configured as $0.00; provider-reported costs are still recorded and can block later calls if nonzero. The guard reads `data/audit.jsonl` and fails closed if a relevant audit record is malformed.
+`config/limits.yaml` sets a strict $0.00 UTC-month cap for both OpenRouter free routes and local Ollama, plus per-agent input-token, task/request-time, and monthly-cost caps. VISION is capped at 3,000 input tokens; each stub at 1,500; every agent has a 120-second limit and a $0.00 monthly cost cap. The dispatcher checks the task's token estimate, known stub duration, and reserved cost before dispatch; the gateway checks serialized prompt size before sending and applies the agent's timeout. The `agent_dispatch` permission tier is checked and audited for each task. Provider-reported costs are still recorded and can block later calls if nonzero. Budget checks fail closed if the audit chain is invalid.
 
 ## Audit log
 

@@ -43,6 +43,13 @@ class BudgetGuardTests(unittest.TestCase):
                     "output_cost_per_million_tokens_usd": 0.0,
                 },
             },
+            "agents": {
+                "vision": {
+                    "max_input_tokens": 100,
+                    "max_time_seconds": 60,
+                    "monthly_cost_cap_usd": 0.1,
+                }
+            },
         }
         self.config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
 
@@ -90,6 +97,42 @@ class BudgetGuardTests(unittest.TestCase):
         self.audit_path.write_text("{bad json}\n", encoding="utf-8")
         with self.assertRaisesRegex(RuntimeError, "failed closed"):
             BudgetGuard(self.config_path).check("cloud", self.now)
+
+    def test_agent_caps_cover_input_duration_and_monthly_cost(self):
+        guard = BudgetGuard(self.config_path)
+        allowance = guard.check_agent(
+            "vision",
+            50,
+            estimated_time_seconds=30,
+            estimated_cost_usd=0.02,
+            now=self.now,
+        )
+        self.assertEqual(allowance.max_input_tokens, 100)
+        self.assertEqual(allowance.max_time_seconds, 60)
+
+        with self.assertRaisesRegex(BudgetExceededError, "input"):
+            guard.check_agent("vision", 101, now=self.now)
+        with self.assertRaisesRegex(BudgetExceededError, "seconds"):
+            guard.check_agent(
+                "vision",
+                10,
+                estimated_time_seconds=61,
+                now=self.now,
+            )
+
+        self.write_event("cloud", 0.1)
+        with self.assertRaisesRegex(BudgetExceededError, "monthly cost cap"):
+            guard.check_agent(
+                "vision",
+                10,
+                estimated_cost_usd=0.01,
+                now=self.now,
+            )
+
+    def test_agent_cost_check_fails_closed_on_invalid_audit(self):
+        self.audit_path.write_text("{bad json}\n", encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "failed closed"):
+            BudgetGuard(self.config_path).check_agent("vision", 1, now=self.now)
 
 
 if __name__ == "__main__":

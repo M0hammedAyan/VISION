@@ -13,6 +13,7 @@ from vision.briefing import BriefingError, BriefingService, briefing_request
 from vision.audit import append_event
 from vision.messages import IncomingMessage, is_user_source
 from vision.memory import MemoryAccessDenied, MemoryRecord
+from vision.budget import estimate_tokens
 from vision.mode import ModeController, ModeTaskUnsupported
 from vision.persona import load_vision_persona
 from vision.sensitivity import (
@@ -109,11 +110,6 @@ class PreparedRequest:
     route: str
     messages: list[dict[str, str]]
     redaction: RedactionResult | None
-
-
-def estimate_tokens(text: str) -> int:
-    """Estimate token use conservatively from UTF-8 bytes."""
-    return max(1, (len(text.encode("utf-8")) + 3) // 4)
 
 
 class VisionAgent:

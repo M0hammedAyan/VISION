@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping, Sequence
 
 import yaml
 
@@ -31,6 +33,37 @@ class BudgetAllowance:
     reserved_usd: Decimal
     cap_usd: Decimal
     max_output_tokens: int
+    max_input_tokens: int
+
+
+@dataclass(frozen=True)
+class AgentTaskAllowance:
+    agent: str
+    max_input_tokens: int
+    max_time_seconds: float
+    monthly_cost_cap_usd: Decimal
+    spent_usd: Decimal
+
+
+def estimate_tokens(text: str) -> int:
+    """Estimate token use conservatively from UTF-8 bytes."""
+    if not isinstance(text, str):
+        raise TypeError("text must be a string.")
+    return max(1, (len(text.encode("utf-8")) + 3) // 4)
+
+
+def estimate_messages_tokens(messages: Sequence[Mapping[str, Any]]) -> int:
+    """Estimate serialized chat input size, including message structure."""
+    try:
+        serialized = json.dumps(
+            [dict(message) for message in messages],
+            ensure_ascii=False,
+            separators=(",", ":"),
+            default=str,
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Model messages could not be serialized for size checking.") from exc
+    return estimate_tokens(serialized)
 
 
 class BudgetGuard:
@@ -42,6 +75,7 @@ class BudgetGuard:
             config = yaml.safe_load(config_file)
         if not isinstance(config, dict) or not isinstance(config.get("providers"), dict):
             raise BudgetError(f"Invalid budget configuration: {self.config_path}")
+        self._config = config
 
         audit_path = config.get("audit_path")
         if not isinstance(audit_path, str) or not audit_path:
@@ -89,6 +123,7 @@ class BudgetGuard:
             reserved_usd=reserve,
             cap_usd=cap,
             max_output_tokens=output_tokens,
+            max_input_tokens=input_tokens,
         )
         if spent + reserve > cap:
             raise BudgetExceededError(
@@ -97,6 +132,77 @@ class BudgetGuard:
                 f"> ${cap:.2f} cap."
             )
         return allowance
+
+    def check_agent(
+        self,
+        agent: str,
+        input_tokens: int,
+        *,
+        estimated_time_seconds: float = 0.0,
+        estimated_cost_usd: float = 0.0,
+        now: datetime | None = None,
+    ) -> AgentTaskAllowance:
+        """Check per-agent input, duration, and monthly cost limits."""
+        if not isinstance(agent, str) or not agent.strip():
+            raise ValueError("agent must be a non-empty identifier.")
+        agent_settings = self._config_agent_settings(agent)
+        try:
+            max_input_tokens = int(agent_settings["max_input_tokens"])
+            max_time_seconds = float(agent_settings["max_time_seconds"])
+            monthly_cap = Decimal(str(agent_settings["monthly_cost_cap_usd"]))
+            estimated_cost = Decimal(str(estimated_cost_usd))
+        except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+            raise BudgetError(f"Invalid task limits for agent {agent!r}.") from exc
+
+        if (
+            max_input_tokens < 1
+            or not math.isfinite(max_time_seconds)
+            or max_time_seconds <= 0
+            or not monthly_cap.is_finite()
+            or monthly_cap < 0
+            or not estimated_cost.is_finite()
+            or estimated_cost < 0
+        ):
+            raise BudgetError(f"Task limits for agent {agent!r} are invalid.")
+        if input_tokens < 0:
+            raise ValueError("Input token estimate cannot be negative.")
+        if not math.isfinite(estimated_time_seconds) or estimated_time_seconds < 0:
+            raise ValueError("Estimated task duration must be finite and non-negative.")
+        if input_tokens > max_input_tokens:
+            raise BudgetExceededError(
+                f"{agent} task input is {input_tokens} tokens; "
+                f"the per-agent cap is {max_input_tokens}."
+            )
+        if estimated_time_seconds > max_time_seconds:
+            raise BudgetExceededError(
+                f"{agent} task needs {estimated_time_seconds:.2f} seconds; "
+                f"the per-agent cap is {max_time_seconds:.2f} seconds."
+            )
+
+        current_time = now or datetime.now(timezone.utc)
+        spent = self._agent_month_spend(agent, current_time)
+        if spent + estimated_cost > monthly_cap:
+            raise BudgetExceededError(
+                f"{agent} monthly cost cap would be exceeded: "
+                f"${spent:.6f} spent + ${estimated_cost:.6f} reserved "
+                f"> ${monthly_cap:.2f} cap."
+            )
+        return AgentTaskAllowance(
+            agent=agent,
+            max_input_tokens=max_input_tokens,
+            max_time_seconds=max_time_seconds,
+            monthly_cost_cap_usd=monthly_cap,
+            spent_usd=spent,
+        )
+
+    def _config_agent_settings(self, agent: str) -> dict[str, Any]:
+        agents = self._config.get("agents")
+        if not isinstance(agents, dict):
+            raise BudgetError("Budget configuration must define per-agent limits.")
+        settings = agents.get(agent)
+        if not isinstance(settings, dict):
+            raise BudgetError(f"No task limits are configured for agent {agent!r}.")
+        return settings
 
     def cost_for_tokens(self, route: str, tokens_in: int, tokens_out: int) -> float:
         """Calculate a conservative cost from the configured provider rates."""
@@ -149,6 +255,39 @@ class BudgetGuard:
                 raise BudgetError(
                     f"Negative audit cost at record {line_number}; "
                     "spend check failed closed."
+                )
+            if event_time.astimezone(timezone.utc).strftime("%Y-%m") == month:
+                total += cost
+        return total
+
+    def _agent_month_spend(self, agent: str, now: datetime) -> Decimal:
+        if now.tzinfo is None:
+            raise ValueError("now must be timezone-aware.")
+        month = now.astimezone(timezone.utc).strftime("%Y-%m")
+        events, verification = read_verified_events(self.audit_path)
+        if not verification.valid:
+            raise BudgetError(
+                f"Audit log verification failed; agent budget check failed closed: "
+                f"{verification.error}"
+            )
+        total = Decimal("0")
+        for line_number, event in enumerate(events, start=1):
+            if event["agent"] != agent:
+                continue
+            try:
+                event_time = datetime.fromisoformat(
+                    event["time"].replace("Z", "+00:00")
+                )
+                cost = Decimal(str(event["cost"]))
+            except (TypeError, ValueError, InvalidOperation) as exc:
+                raise BudgetError(
+                    f"Invalid audit spend data at record {line_number}; "
+                    "agent cost check failed closed."
+                ) from exc
+            if not cost.is_finite() or cost < 0:
+                raise BudgetError(
+                    f"Invalid audit cost at record {line_number}; "
+                    "agent cost check failed closed."
                 )
             if event_time.astimezone(timezone.utc).strftime("%Y-%m") == month:
                 total += cost

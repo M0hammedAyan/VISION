@@ -1,6 +1,7 @@
 import os
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import yaml
@@ -26,13 +27,16 @@ class GatewayAuditTests(unittest.TestCase):
             reserved_usd=0,
             cap_usd=5,
             max_output_tokens=16,
+            max_input_tokens=1000,
         )
+        self.agent_allowance = SimpleNamespace(max_time_seconds=120)
 
     def test_cloud_call_uses_proxy_and_audits_response_cost(self):
         with patch.dict(os.environ, {"LITELLM_MASTER_KEY": "test-key"}):
             with patch("vision.gateway.check_permission", return_value=True):
                 with patch("vision.gateway.BudgetGuard") as budget_class:
                     budget_class.return_value.check.return_value = self.allowance
+                    budget_class.return_value.check_agent.return_value = self.agent_allowance
                     with patch("vision.gateway.httpx.post", return_value=self.response) as post:
                         with patch("vision.gateway.append_event") as audit:
                             result = call_model(
@@ -56,11 +60,13 @@ class GatewayAuditTests(unittest.TestCase):
             reserved_usd=0,
             cap_usd=0,
             max_output_tokens=16,
+            max_input_tokens=1000,
         )
         with patch.dict(os.environ, {"LITELLM_MASTER_KEY": "test-key"}):
             with patch("vision.gateway.check_permission", return_value=True):
                 with patch("vision.gateway.BudgetGuard") as budget_class:
                     budget_class.return_value.check.return_value = local_allowance
+                    budget_class.return_value.check_agent.return_value = self.agent_allowance
                     with patch("vision.gateway.httpx.post", return_value=self.response):
                         with patch("vision.gateway.append_event") as audit:
                             call_model("local", [{"role": "user", "content": "Hello"}], "u")
@@ -113,6 +119,14 @@ class GatewayAuditTests(unittest.TestCase):
         self.assertEqual(openrouter["monthly_cap_usd"], 0.0)
         self.assertEqual(openrouter["input_cost_per_million_tokens_usd"], 0.0)
         self.assertEqual(openrouter["output_cost_per_million_tokens_usd"], 0.0)
+        agent_limits = limits["agents"]
+        self.assertEqual(
+            set(agent_limits),
+            {"vision", "jarvis", "friday", "edith", "dume", "u", "ultron"},
+        )
+        self.assertEqual(agent_limits["vision"]["max_input_tokens"], 3000)
+        self.assertEqual(agent_limits["jarvis"]["max_time_seconds"], 120)
+        self.assertEqual(agent_limits["ultron"]["monthly_cost_cap_usd"], 0.0)
 
     def test_nemotron_free_route_uses_reported_provider_cost(self):
         response = self.response
@@ -121,6 +135,7 @@ class GatewayAuditTests(unittest.TestCase):
             with patch("vision.gateway.check_permission", return_value=True):
                 with patch("vision.gateway.BudgetGuard") as budget_class:
                     budget_class.return_value.check.return_value = self.allowance
+                    budget_class.return_value.check_agent.return_value = self.agent_allowance
                     with patch("vision.gateway.httpx.post", return_value=response):
                         with patch("vision.gateway.append_event") as audit:
                             call_model(
@@ -130,6 +145,50 @@ class GatewayAuditTests(unittest.TestCase):
                             )
         self.assertEqual(audit.call_args.kwargs["route"], "nemotron")
         self.assertEqual(audit.call_args.kwargs["cost"], 0.0)
+
+    def test_oversized_model_input_is_blocked_before_network_request(self):
+        allowance = BudgetAllowance(
+            provider="ollama",
+            spent_usd=0,
+            reserved_usd=0,
+            cap_usd=0,
+            max_output_tokens=16,
+            max_input_tokens=1,
+        )
+        with patch("vision.gateway.BudgetGuard") as budget_class:
+            budget_class.return_value.check.return_value = allowance
+            with patch("vision.gateway.check_permission", return_value=True):
+                with patch("vision.gateway.httpx.post") as post:
+                    with patch("vision.gateway.append_event") as audit:
+                        with self.assertRaisesRegex(RuntimeError, "route cap"):
+                            call_model(
+                                "local",
+                                [{"role": "user", "content": "This exceeds the tiny cap."}],
+                                "vision",
+                            )
+        post.assert_not_called()
+        self.assertEqual(audit.call_args.kwargs["result"], "blocked")
+
+    def test_per_agent_input_cap_blocks_before_network_request(self):
+        with patch.dict(os.environ, {"LITELLM_MASTER_KEY": "test-key"}):
+            with patch("vision.gateway.check_permission", return_value=True):
+                with patch("vision.gateway.BudgetGuard") as budget_class:
+                    budget_class.return_value.check.return_value = self.allowance
+                    budget_class.return_value.check_agent.side_effect = (
+                        BudgetExceededError("per-agent input cap reached")
+                    )
+                    with patch("vision.gateway.httpx.post") as post:
+                        with patch("vision.gateway.append_event") as audit:
+                            with self.assertRaisesRegex(
+                                RuntimeError, "per-agent input cap"
+                            ):
+                                call_model(
+                                    "local",
+                                    [{"role": "user", "content": "Hello"}],
+                                    "vision",
+                                )
+        post.assert_not_called()
+        self.assertEqual(audit.call_args.kwargs["result"], "blocked")
 
 
 if __name__ == "__main__":

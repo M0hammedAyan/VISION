@@ -12,6 +12,7 @@ providers:
     max_input_tokens: 163840
     input_cost_per_million_tokens_usd: 0.00
     output_cost_per_million_tokens_usd: 0.00
+
   ollama:
     routes:
       - local
@@ -20,3 +21,33 @@ providers:
     max_input_tokens: 8192
     input_cost_per_million_tokens_usd: 0.00
     output_cost_per_million_tokens_usd: 0.00
+
+agents:
+  vision:
+    max_input_tokens: 3000
+    max_time_seconds: 120
+    monthly_cost_cap_usd: 0.00
+  jarvis:
+    max_input_tokens: 1500
+    max_time_seconds: 120
+    monthly_cost_cap_usd: 0.00
+  friday:
+    max_input_tokens: 1500
+    max_time_seconds: 120
+    monthly_cost_cap_usd: 0.00
+  edith:
+    max_input_tokens: 1500
+    max_time_seconds: 120
+    monthly_cost_cap_usd: 0.00
+  dume:
+    max_input_tokens: 1500
+    max_time_seconds: 120
+    monthly_cost_cap_usd: 0.00
+  u:
+    max_input_tokens: 1500
+    max_time_seconds: 120
+    monthly_cost_cap_usd: 0.00
+  ultron:
+    max_input_tokens: 1500
+    max_time_seconds: 120
+    monthly_cost_cap_usd: 0.00

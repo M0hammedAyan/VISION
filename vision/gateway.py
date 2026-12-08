@@ -13,7 +13,12 @@ import httpx
 import yaml
 
 from vision.audit import append_event
-from vision.budget import BudgetError, BudgetExceededError, BudgetGuard
+from vision.budget import (
+    BudgetError,
+    BudgetExceededError,
+    BudgetGuard,
+    estimate_messages_tokens,
+)
 from vision.permissions import check_permission
 from vision.runtime import LOCAL_INFERENCE_LOCK
 from vision.secrets import SecretStoreError, get_secret
@@ -124,6 +129,35 @@ def _call_model_locked(
         )
         raise
 
+    estimated_input_tokens = 0
+    try:
+        estimated_input_tokens = estimate_messages_tokens(messages)
+        if estimated_input_tokens > allowance.max_input_tokens:
+            raise BudgetExceededError(
+                f"Model input is {estimated_input_tokens} tokens; "
+                f"the route cap is {allowance.max_input_tokens}."
+            )
+        estimated_cost = budget.cost_for_tokens(
+            route,
+            estimated_input_tokens,
+            allowance.max_output_tokens,
+        )
+        agent_allowance = budget.check_agent(
+            agent,
+            estimated_input_tokens,
+            estimated_cost_usd=estimated_cost,
+        )
+    except (BudgetError, ValueError) as exc:
+        _append_model_event(
+            agent=agent,
+            route=route,
+            model=model,
+            result="blocked",
+            reason=f"Model input or per-agent cap blocked the request ({type(exc).__name__}).",
+            tokens_in=estimated_input_tokens,
+        )
+        raise
+
     try:
         gateway_key = os.environ.get("LITELLM_MASTER_KEY") or get_secret(
             "LITELLM_MASTER_KEY"
@@ -157,7 +191,7 @@ def _call_model_locked(
                 "metadata": {"agent": agent},
                 "max_tokens": allowance.max_output_tokens,
             },
-            timeout=180.0,
+            timeout=agent_allowance.max_time_seconds,
         )
     except httpx.RequestError as exc:
         _append_model_event(

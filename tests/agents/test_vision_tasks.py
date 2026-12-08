@@ -1,11 +1,16 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from vision.dispatch import TaskDispatcher
 
 
 class VisionTaskExamples(unittest.TestCase):
     def setUp(self):
+        self.permission_patch = patch(
+            "vision.dispatch.check_permission", return_value=True
+        )
+        self.permission_patch.start()
+        self.addCleanup(self.permission_patch.stop)
         self.dispatcher = TaskDispatcher(Mock(), audit_fn=Mock())
 
     def test_jarvis_planning_example(self):

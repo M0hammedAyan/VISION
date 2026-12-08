@@ -14,12 +14,14 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(permission_tier("unknown_agent", "anything"), "approval")
         for agent in AGENT_IDS:
             self.assertIn(permission_tier(agent, "llm_completion"), {"auto", "logged"})
+            self.assertEqual(permission_tier(agent, "agent_dispatch"), "logged")
 
     def test_automatic_and_logged_actions_are_allowed_and_audited(self):
         with patch("vision.permissions.append_event") as audit:
             self.assertTrue(check_permission("vision", "stt"))
             self.assertTrue(check_permission("vision", "llm_completion"))
-        self.assertEqual(audit.call_count, 2)
+            self.assertTrue(check_permission("vision", "agent_dispatch"))
+        self.assertEqual(audit.call_count, 3)
         self.assertEqual(audit.call_args.kwargs["action"], "permission_check")
         self.assertEqual(audit.call_args.kwargs["result"], "success")
 

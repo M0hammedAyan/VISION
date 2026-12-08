@@ -7,6 +7,7 @@ default_tier: approval
 agents:
   vision:
     llm_completion: logged
+    agent_dispatch: logged
     stt: auto
     tts: auto
     memory_read: auto
@@ -21,6 +22,7 @@ agents:
     tool_exec: approval
   jarvis:
     llm_completion: logged
+    agent_dispatch: logged
     stt: auto
     tts: auto
     memory_read: auto
@@ -35,6 +37,7 @@ agents:
     tool_exec: approval
   friday:
     llm_completion: logged
+    agent_dispatch: logged
     stt: auto
     tts: auto
     memory_read: auto
@@ -49,6 +52,7 @@ agents:
     tool_exec: approval
   edith:
     llm_completion: logged
+    agent_dispatch: logged
     stt: auto
     tts: auto
     memory_read: auto
@@ -63,6 +67,7 @@ agents:
     tool_exec: approval
   dume:
     llm_completion: logged
+    agent_dispatch: logged
     stt: auto
     tts: auto
     memory_read: auto
@@ -77,6 +82,7 @@ agents:
     tool_exec: approval
   ultron:
     llm_completion: logged
+    agent_dispatch: logged
     stt: auto
     tts: auto
     memory_read: auto
@@ -91,6 +97,7 @@ agents:
     tool_exec: approval
   u:
     llm_completion: logged
+    agent_dispatch: logged
     stt: auto
     tts: auto
     memory_read: auto
