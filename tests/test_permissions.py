@@ -28,18 +28,29 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(audit.call_args.kwargs["result"], "success")
 
     def test_approval_action_requires_yes_and_denial_is_audited(self):
-        with patch("builtins.input", return_value="no"):
+        with patch("vision.permissions._read_approval", return_value="no"):
             with patch("vision.permissions.append_event") as audit:
                 self.assertFalse(check_permission("vision", "tool_not_configured"))
         self.assertEqual(audit.call_args.kwargs["result"], "blocked")
         self.assertIn("tier 'approval'", audit.call_args.kwargs["reason"])
 
     def test_approval_prompt_allows_explicit_confirmation(self):
-        with patch("builtins.input", return_value="yes"):
+        with patch("vision.permissions._read_approval", return_value="yes"):
             with patch("vision.permissions.append_event") as audit:
                 self.assertTrue(check_permission("jarvis", "shell_exec"))
         self.assertEqual(audit.call_args.kwargs["result"], "success")
         self.assertIn("User approved", audit.call_args.kwargs["reason"])
+
+    def test_approval_prompt_timeout_is_denied_and_audited(self):
+        with patch(
+            "vision.permissions._read_approval",
+            side_effect=TimeoutError,
+        ):
+            with patch("vision.permissions.append_event") as audit:
+                self.assertFalse(check_permission("dume", "permanent_delete"))
+
+        self.assertEqual(audit.call_args.kwargs["result"], "blocked")
+        self.assertIn("Approval prompt timed out", audit.call_args.kwargs["reason"])
 
     def test_every_configured_approval_tool_prompts(self):
         config_path = Path(__file__).parents[1] / "config" / "permissions.yaml"
@@ -50,7 +61,7 @@ class PermissionTests(unittest.TestCase):
             for tool, tier in tools.items()
             if tier == "approval"
         ]
-        with patch("builtins.input", return_value="no") as prompt:
+        with patch("vision.permissions._read_approval", return_value="no") as prompt:
             with patch("vision.permissions.append_event"):
                 for agent, tool in approval_actions:
                     self.assertFalse(check_permission(agent, tool))

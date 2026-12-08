@@ -50,7 +50,9 @@ Run the text-first VISION agent with `python -m vision.agent`; add `--voice` to 
 
 Say or type `Vision, stop everything` to persistently stop VISION and cancel active stub/model work; on Windows, `Ctrl+Alt+S` does the same. VISION reports what was active, and no new work starts until you say or type `resume`. The stopped flag is stored in ignored `data\vision_kill.json`.
 
-Use `/task <instruction>` to send a request to one of the five deterministic stub agents. VISION routes agent tracking, failure records, permission checks, injection tests, and system security reports to JARVIS; research to FRIDAY; explanations to EDITH; organization to DUM-E; and creative tasks to U. These are test stubs only; together with VISION they make six agents. The project has no code-building agent.
+Use `/task <instruction>` to send a request to a specialist. JARVIS, FRIDAY, EDITH, and U remain deterministic test stubs; DUM-E supports the approval-gated file operations below. VISION routes security reporting to JARVIS, research to FRIDAY, explanations to EDITH, organization and file operations to DUM-E, and creative tasks to U. Together with VISION these make six agents. The project has no code-building agent.
+
+DUM-E is restricted to the authorized roots in `config/dume.yaml` (default: `data\dume`). Use `DUM-E, permanently delete "<path>"` for permanent file deletion, or `DUM-E, write to "<path>" :: <content>` to write a file. Permanent deletion and writes outside the configured recycle folder require explicit approval; the approval prompt denies on timeout after 30 seconds. Directories cannot be permanently deleted, and file paths or contents are omitted from DUM-E audit entries.
 
 Address an agent with `<Name>, ...`, `<Name>: ...`, `hey <Name> ...`, or `ask <Name> to ...`. Longer agent names also accept `<Name> ...` without punctuation; for U, use punctuation or `hey`/`ask` so ordinary “thank u” text is not routed. The selected agent remains the reply target until `respond to VISION`. Stub answers are labeled `(test stub)`. Untrusted agent or external messages cannot change the reply target.
 

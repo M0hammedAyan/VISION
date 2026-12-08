@@ -20,8 +20,8 @@ test name beside the checkbox. Do not treat prior claims or documentation as tes
 ## 2. DUM-E
 
 - [ ] Restrict file operations to explicitly authorized roots and audit actions without file contents — tests: pending
-- [ ] Permanent delete must not run after approval denial or timeout, and may run only after explicit approval — tests: `test_permanent_delete_denial_and_timeout_do_not_delete`, `test_permanent_delete_runs_after_explicit_approval`
-- [ ] Writes outside the recycle folder must not run after approval denial or timeout, and may run only after explicit approval — tests: `test_outside_recycle_write_denial_and_timeout_do_not_write`, `test_outside_recycle_write_runs_after_explicit_approval`
+- [x] Permanent delete must not run after approval denial or timeout, and may run only after explicit approval — tests passed: `test_permanent_delete_denied_or_timed_out_does_not_delete`, `test_permanent_delete_runs_only_after_explicit_approval`
+- [x] Writes outside the recycle folder must not run after approval denial or timeout, and may run only after explicit approval — tests passed: `test_write_outside_recycle_denied_or_timed_out_does_not_write`, `test_write_outside_recycle_runs_only_after_explicit_approval`
 - [ ] Verify search, copy, create, and recycle-folder behavior stays within authorized scope — tests: pending
 
 ## 3. U
@@ -52,7 +52,7 @@ test name beside the checkbox. Do not treat prior claims or documentation as tes
 
 - [ ] Every message has a source; only user sources can change protected state — tests: pending
 - [ ] Model output cannot confirm state changes or make routing/privacy/permission claims — tests: pending
-- [ ] Risky actions require explicit approval; unknown tools default to approval — tests: pending
+- [x] Risky actions require explicit approval; unknown tools default to approval — tests passed: `test_permission_map_covers_all_agents_and_unknown_tools_require_approval`, `test_approval_prompt_allows_explicit_confirmation`, `test_approval_prompt_timeout_is_denied_and_audited`, `test_every_configured_approval_tool_prompts`
 - [ ] Never print or log secrets or message text — tests: pending
 - [ ] Run `python -m vision.selftest` and `git diff --check` after each item — record results with each item
 

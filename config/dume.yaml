@@ -1,0 +1,3 @@
+authorized_roots:
+  - data/dume
+recycle_folder: data/dume/recycle

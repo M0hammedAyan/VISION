@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import sys
+import time
 from typing import Literal
 
 import yaml
@@ -13,6 +16,7 @@ from vision.constants import AGENT_IDS
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = PROJECT_ROOT / "config" / "permissions.yaml"
 PermissionTier = Literal["auto", "logged", "approval"]
+APPROVAL_TIMEOUT_SECONDS = 30
 
 
 class PermissionConfigurationError(RuntimeError):
@@ -49,19 +53,58 @@ def permission_tier(agent: str, tool: str) -> PermissionTier:
     return tier
 
 
+def _read_windows_approval(prompt: str) -> str:
+    import msvcrt
+
+    print(prompt, end="", flush=True)
+    deadline = time.monotonic() + APPROVAL_TIMEOUT_SECONDS
+    response: list[str] = []
+    while time.monotonic() < deadline:
+        if not msvcrt.kbhit():
+            time.sleep(0.05)
+            continue
+        character = msvcrt.getwch()
+        if character in {"\r", "\n"}:
+            print()
+            return "".join(response)
+        if character in {"\x00", "\xe0"}:
+            msvcrt.getwch()
+        elif character == "\x03":
+            raise KeyboardInterrupt
+        elif character == "\b":
+            if response:
+                response.pop()
+                print("\b \b", end="", flush=True)
+        elif character.isprintable():
+            response.append(character)
+            print(character, end="", flush=True)
+    print()
+    raise TimeoutError("Approval prompt timed out.")
+
+
+def _read_approval(prompt: str) -> str:
+    if os.name == "nt" and sys.stdin.isatty():
+        return _read_windows_approval(prompt)
+    return input(prompt)
+
+
 def check_permission(agent: str, tool: str) -> bool:
     """Authorize a configured action and audit the tier and resulting decision."""
     tier = permission_tier(agent, tool)
     allowed = tier != "approval"
     reason = f"Tool {tool!r} uses tier {tier!r}."
     if tier == "approval":
+        denial_reason = "User denied."
         try:
-            response = input(f"Allow {agent} to run {tool}? [y/N]: ")
+            response = _read_approval(f"Allow {agent} to run {tool}? [y/N]: ")
         except EOFError:
             response = ""
-            reason += " No interactive approval was available."
+            denial_reason = "No interactive approval was available."
+        except TimeoutError:
+            response = ""
+            denial_reason = "Approval prompt timed out."
         allowed = response.strip().casefold() in {"y", "yes"}
-        reason += " User approved." if allowed else " User denied."
+        reason += " User approved." if allowed else f" {denial_reason}"
 
     append_event(
         agent=agent,

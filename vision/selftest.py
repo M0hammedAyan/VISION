@@ -39,6 +39,7 @@ def _check_configuration() -> None:
         "config/limits.yaml",
         "config/permissions.yaml",
         "config/voices.yaml",
+        "config/dume.yaml",
     ):
         if not (PROJECT_ROOT / relative_path).is_file():
             raise RuntimeError(f"Required configuration file is missing: {relative_path}")

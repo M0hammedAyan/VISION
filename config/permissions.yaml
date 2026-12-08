@@ -77,6 +77,8 @@ agents:
     memory_share: approval
     file_read: logged
     file_write: approval
+    permanent_delete: approval
+    recycle_write: logged
     web_search: logged
     shell_exec: approval
     tool_exec: approval

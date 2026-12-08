@@ -1,4 +1,4 @@
-"""Deterministic task dispatch to isolated stub agents."""
+"""Dispatch user tasks to specialist agents and guarded DUM-E file actions."""
 
 from __future__ import annotations
 
@@ -10,6 +10,11 @@ from typing import Literal, Mapping, Protocol
 from vision.audit import append_event
 from vision.budget import BudgetError, BudgetGuard, estimate_tokens
 from vision.control import GLOBAL_KILL_SWITCH, KillSwitch
+from vision.dume import (
+    DumeFileOperations,
+    DumeOperationDenied,
+    DumeOperationError,
+)
 from vision.messages import IncomingMessage, MessageSource, is_user_source
 from vision.permissions import check_permission
 from vision.voice import speak
@@ -19,7 +24,7 @@ STUB_ROLES: Mapping[str, str] = {
     "jarvis": "agent security and failure-tracking stub",
     "friday": "research and summarization stub",
     "edith": "explanation and accessibility stub",
-    "dume": "organization and routine-task stub",
+    "dume": "organization and routine-task stub with file operations",
     "u": "creative and general-task stub",
 }
 TASK_ROUTING = {
@@ -36,7 +41,14 @@ TASK_ROUTING = {
     ),
     "friday": ("research", "search", "news", "sources"),
     "edith": ("explain", "describe", "accessibility"),
-    "dume": ("organize", "tidy", "clean up"),
+    "dume": (
+        "organize",
+        "tidy",
+        "clean up",
+        "permanently delete",
+        "delete permanently",
+        "write to",
+    ),
     "u": ("poster", "design", "creative", "image"),
 }
 
@@ -213,7 +225,7 @@ class StubAgent:
 
 
 class TaskDispatcher:
-    """Select and run stub agents; only user-originated requests dispatch."""
+    """Dispatch tasks; only user-originated requests can start operations."""
 
     def __init__(
         self,
@@ -223,6 +235,7 @@ class TaskDispatcher:
         audit_fn=append_event,
         budget_guard: BudgetGuard | None = None,
         kill_switch: KillSwitch | None = None,
+        dume_file_operations: DumeFileOperations | None = None,
     ) -> None:
         self.agents = dict(agents) if agents is not None else {
             agent_id: StubAgent(agent_id, memory)
@@ -233,6 +246,9 @@ class TaskDispatcher:
         self.audit_fn = audit_fn
         self.budget_guard = budget_guard or BudgetGuard()
         self.kill_switch = kill_switch or GLOBAL_KILL_SWITCH
+        self.dume_file_operations = (
+            dume_file_operations or DumeFileOperations.from_config()
+        )
 
     @staticmethod
     def choose_agent(instruction: str) -> str:
@@ -339,11 +355,52 @@ class TaskDispatcher:
                 reason="Agent task dispatched; task content omitted.",
             )
             started = monotonic()
-            result = agent.run_task(
-                task,
-                cancel_event=self.kill_switch.event,
-                timeout_seconds=allowance.max_time_seconds,
-            )
+            try:
+                operation_result = (
+                    self.dume_file_operations.execute(
+                        instruction,
+                        requester_source,
+                        cancel_event=self.kill_switch.event,
+                    )
+                    if target == "dume"
+                    else None
+                )
+                if operation_result is None:
+                    result = agent.run_task(
+                        task,
+                        cancel_event=self.kill_switch.event,
+                        timeout_seconds=allowance.max_time_seconds,
+                    )
+                else:
+                    result = ResultMessage(
+                        task.task_id,
+                        target,
+                        task.from_agent,
+                        task.instruction,
+                        task.source,
+                        "completed",
+                        result=operation_result,
+                    )
+            except DumeOperationDenied as exc:
+                result = ResultMessage(
+                    task.task_id,
+                    target,
+                    task.from_agent,
+                    task.instruction,
+                    task.source,
+                    "blocked",
+                    error=str(exc),
+                )
+            except DumeOperationError as exc:
+                result = ResultMessage(
+                    task.task_id,
+                    target,
+                    task.from_agent,
+                    task.instruction,
+                    task.source,
+                    "error",
+                    error=str(exc),
+                )
         finally:
             self.kill_switch.unregister_operation(task.task_id)
         elapsed = monotonic() - started
