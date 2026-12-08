@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
+from pathlib import PureWindowsPath
 from typing import Callable, Sequence
 
 import yaml
@@ -18,6 +20,14 @@ PERMANENT_DELETE_PATTERN = re.compile(
     r"^(?:permanently delete|delete permanently)\s+(.+)$",
     re.IGNORECASE | re.DOTALL,
 )
+RESERVED_WINDOWS_NAMES = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *(f"COM{index}" for index in range(1, 10)),
+    *(f"LPT{index}" for index in range(1, 10)),
+}
 WRITE_PATTERN = re.compile(
     r"^write to\s+(.+?)\s+::\s*(.*)$",
     re.IGNORECASE | re.DOTALL,
@@ -137,8 +147,39 @@ class DumeFileOperations:
         value = raw_path.strip()
         if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
             value = value[1:-1]
+        windows_path = PureWindowsPath(value)
+        components = windows_path.parts
+        unsafe_component = any(
+            component
+            not in {
+                windows_path.drive,
+                windows_path.root,
+                windows_path.anchor,
+            }
+            and (
+                ":" in component
+                or component.rstrip(" .") != component
+                or component.split(".", 1)[0].upper() in RESERVED_WINDOWS_NAMES
+            )
+            for component in components
+        )
+        if (
+            not value
+            or value.startswith(("\\\\?\\", "\\\\.\\"))
+            or windows_path.drive.startswith("\\\\")
+            or (windows_path.drive and not windows_path.is_absolute())
+            or unsafe_component
+        ):
+            self._deny(
+                operation,
+                "Target uses an unsupported Windows path form; path omitted.",
+                "File target uses an unsupported or reserved Windows path.",
+            )
         try:
-            path = Path(value).resolve()
+            candidate = Path(value)
+            if not candidate.is_absolute():
+                candidate = self.authorized_roots[0] / candidate
+            path = candidate.resolve(strict=False)
         except (OSError, RuntimeError) as exc:
             self._audit(
                 operation,
@@ -159,8 +200,10 @@ class DumeFileOperations:
     def _is_authorized(self, path: Path) -> bool:
         for root in self.authorized_roots:
             try:
-                path.relative_to(root)
-                return True
+                candidate = os.path.normcase(os.path.abspath(str(path)))
+                normalized_root = os.path.normcase(os.path.abspath(str(root)))
+                if os.path.commonpath((candidate, normalized_root)) == normalized_root:
+                    return True
             except ValueError:
                 continue
         return False

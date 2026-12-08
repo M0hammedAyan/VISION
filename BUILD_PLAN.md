@@ -19,7 +19,7 @@ test name beside the checkbox. Do not treat prior claims or documentation as tes
 
 ## 2. DUM-E
 
-- [ ] Restrict file operations to explicitly authorized roots and audit actions without file contents — tests: pending
+- [x] Restrict file operations to explicitly authorized roots and audit actions without file contents — tests passed: `test_dotdot_escape_is_resolved_before_root_check`, `test_symlink_escape_is_resolved_before_root_check`, `test_junction_escape_is_resolved_before_root_check`, `test_unc_paths_are_refused_without_network_access`, `test_short_name_alias_resolves_before_root_check`, `test_alternate_data_stream_paths_are_refused`, `test_reserved_windows_device_names_are_refused`, `test_drive_letter_case_does_not_escape_authorized_root`, `test_file_operation_rejects_paths_outside_authorized_roots`, `test_write_outside_recycle_runs_only_after_explicit_approval`
 - [x] Permanent delete must not run after approval denial or timeout, and may run only after explicit approval — tests passed: `test_permanent_delete_denied_or_timed_out_does_not_delete`, `test_permanent_delete_runs_only_after_explicit_approval`
 - [x] Writes outside the recycle folder must not run after approval denial or timeout, and may run only after explicit approval — tests passed: `test_write_outside_recycle_denied_or_timed_out_does_not_write`, `test_write_outside_recycle_runs_only_after_explicit_approval`
 - [ ] Verify search, copy, create, and recycle-folder behavior stays within authorized scope — tests: pending

@@ -1,5 +1,8 @@
 import tempfile
 import unittest
+import ctypes
+import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -39,6 +42,9 @@ class DumeFileOperationTests(unittest.TestCase):
             kill_switch=KillSwitch(self.root / "kill.json", audit_fn=Mock()),
             dume_file_operations=operations,
         )
+
+    def _operations(self):
+        return self._dispatcher().dume_file_operations
 
     def test_permanent_delete_denied_or_timed_out_does_not_delete(self):
         for approval in (False, TimeoutError):
@@ -172,6 +178,83 @@ class DumeFileOperationTests(unittest.TestCase):
             str(outside),
             self.operation_audit.call_args.kwargs["reason"],
         )
+
+    def test_dotdot_escape_is_resolved_before_root_check(self):
+        target = self.root / ".." / "outside.txt"
+        with self.assertRaises(PermissionError):
+            self._operations()._target(str(target), "test")
+
+    def test_symlink_escape_is_resolved_before_root_check(self):
+        outside = Path(self.directory.name) / "outside"
+        outside.mkdir()
+        link = self.root / "escape"
+        try:
+            link.symlink_to(outside, target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(f"Directory symlinks are unavailable: {type(exc).__name__}")
+        with self.assertRaises(PermissionError):
+            self._operations()._target(str(link / "notes.txt"), "test")
+
+    def test_junction_escape_is_resolved_before_root_check(self):
+        if os.name != "nt":
+            self.skipTest("Junction paths are Windows-specific.")
+        outside = Path(self.directory.name) / "junction-target"
+        outside.mkdir()
+        junction = self.root / "junction"
+        result = subprocess.run(
+            ["cmd.exe", "/c", "mklink", "/J", str(junction), str(outside)],
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode:
+            self.skipTest("Windows could not create a temporary junction.")
+        try:
+            with self.assertRaises(PermissionError):
+                self._operations()._target(str(junction / "notes.txt"), "test")
+        finally:
+            junction.rmdir()
+
+    def test_unc_paths_are_refused_without_network_access(self):
+        with self.assertRaises(PermissionError):
+            self._operations()._target(r"\\server\share\notes.txt", "test")
+
+    def test_alternate_data_stream_paths_are_refused(self):
+        with self.assertRaises(PermissionError):
+            self._operations()._target(str(self.root / "notes.txt:secret"), "test")
+
+    def test_reserved_windows_device_names_are_refused(self):
+        for name in ("CON", "NUL", "con.txt", "LPT1.log"):
+            with self.subTest(name=name):
+                with self.assertRaises(PermissionError):
+                    self._operations()._target(str(self.root / name), "test")
+
+    def test_short_name_alias_resolves_before_root_check(self):
+        if os.name != "nt":
+            self.skipTest("Short Windows path aliases are only available on Windows.")
+        buffer = ctypes.create_unicode_buffer(32768)
+        short_length = ctypes.windll.kernel32.GetShortPathNameW(
+            str(self.root), buffer, len(buffer)
+        )
+        if not short_length or Path(buffer.value) == self.root:
+            self.skipTest("The test volume does not provide 8.3 short names.")
+        target = self.root / "notes.txt"
+        target.touch()
+        resolved = self._operations()._target(
+            str(Path(buffer.value) / target.name),
+            "test",
+        )
+        self.assertTrue(resolved.is_relative_to(self.root.resolve()))
+
+    def test_drive_letter_case_does_not_escape_authorized_root(self):
+        if os.name != "nt":
+            self.skipTest("Drive-letter case behavior is Windows-specific.")
+        raw_root = str(self.root.resolve())
+        lowercase_drive = raw_root[0].lower() + raw_root[1:]
+        resolved = self._operations()._target(
+            str(Path(lowercase_drive) / "notes.txt"),
+            "test",
+        )
+        self.assertTrue(resolved.is_relative_to(self.root.resolve()))
 
 
 if __name__ == "__main__":
