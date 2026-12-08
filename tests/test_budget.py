@@ -17,8 +17,10 @@ class BudgetGuardTests(unittest.TestCase):
         self.root = Path(self.temp_dir.name)
         self.config_path = self.root / "limits.yaml"
         self.audit_path = self.root / "audit.jsonl"
+        self.model_config_path = self.root / "config.yaml"
         self.now = datetime.now(timezone.utc)
         self.write_config(cloud_cap=1.0, local_cap=0.0)
+        self.write_model_config()
 
     def tearDown(self):
         self.temp_dir.cleanup()
@@ -38,6 +40,7 @@ class BudgetGuardTests(unittest.TestCase):
                 },
                 "ollama": {
                     "routes": ["local"],
+                    "free_routes": ["local"],
                     "monthly_cap_usd": local_cap,
                     "max_input_tokens": 100,
                     "max_output_tokens": 20,
@@ -54,6 +57,27 @@ class BudgetGuardTests(unittest.TestCase):
             },
         }
         self.config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    def write_model_config(self, cloud_model="openrouter/example:free"):
+        config = {
+            "model_list": [
+                {
+                    "model_name": "cloud",
+                    "litellm_params": {"model": cloud_model},
+                },
+                {
+                    "model_name": "local",
+                    "litellm_params": {"model": "ollama_chat/example"},
+                },
+            ]
+        }
+        self.model_config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    def guard(self):
+        return BudgetGuard(
+            self.config_path,
+            model_config_path=self.model_config_path,
+        )
 
     def write_event(self, route, cost):
         append_event(
@@ -73,7 +97,7 @@ class BudgetGuardTests(unittest.TestCase):
     def test_refuses_cloud_call_when_cap_is_zero(self):
         self.write_config(cloud_cap=0.0, local_cap=0.0)
         with self.assertRaisesRegex(BudgetExceededError, "explicit free-route entry"):
-            BudgetGuard(self.config_path).check("cloud", self.now)
+            self.guard().check("cloud", self.now)
 
     def test_refuses_nonlocal_route_with_missing_or_zero_price_limits(self):
         invalid_limits = (
@@ -96,7 +120,7 @@ class BudgetGuardTests(unittest.TestCase):
                 self.config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
 
                 with self.assertRaisesRegex(BudgetExceededError, "Non-local route"):
-                    BudgetGuard(self.config_path).check("cloud", self.now)
+                    self.guard().check("cloud", self.now)
 
     def test_explicit_free_nonlocal_route_allows_zero_cost_and_cap(self):
         self.write_config(cloud_cap=0.0, local_cap=0.0)
@@ -107,13 +131,26 @@ class BudgetGuardTests(unittest.TestCase):
         settings["output_cost_per_million_tokens_usd"] = 0.0
         self.config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
 
-        allowance = BudgetGuard(self.config_path).check("cloud", self.now)
+        allowance = self.guard().check("cloud", self.now)
 
         self.assertEqual(allowance.cap_usd, 0)
         self.assertEqual(allowance.reserved_usd, 0)
 
+    def test_explicit_free_route_rejects_paid_model_in_gateway_config(self):
+        self.write_config(cloud_cap=0.0, local_cap=0.0)
+        config = yaml.safe_load(self.config_path.read_text(encoding="utf-8"))
+        settings = config["providers"]["openrouter"]
+        settings["free_routes"] = ["cloud"]
+        settings["input_cost_per_million_tokens_usd"] = 0.0
+        settings["output_cost_per_million_tokens_usd"] = 0.0
+        self.config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+        self.write_model_config(cloud_model="openrouter/example-paid")
+
+        with self.assertRaisesRegex(BudgetExceededError, "non-free model in config.yaml"):
+            self.guard().check("cloud", self.now)
+
     def test_output_budget_uses_default_and_bounds_retry_reservation(self):
-        guard = BudgetGuard(self.config_path)
+        guard = self.guard()
 
         default = guard.check("cloud", self.now)
         retry = guard.check("cloud", self.now, output_tokens=90)
@@ -127,9 +164,9 @@ class BudgetGuardTests(unittest.TestCase):
     def test_counts_current_month_spend_and_allows_local_zero_cost(self):
         self.write_event("cloud", 0.999)
         with self.assertRaises(BudgetExceededError):
-            BudgetGuard(self.config_path).check("cloud", self.now)
+            self.guard().check("cloud", self.now)
         self.assertEqual(
-            BudgetGuard(self.config_path).check("local", self.now).reserved_usd,
+            self.guard().check("local", self.now).reserved_usd,
             0,
         )
 
@@ -144,16 +181,16 @@ class BudgetGuardTests(unittest.TestCase):
             "vision.budget.read_verified_events",
             return_value=([event], AuditVerification(valid=True, records=1)),
         ):
-            allowance = BudgetGuard(self.config_path).check("cloud", self.now)
+            allowance = self.guard().check("cloud", self.now)
         self.assertEqual(allowance.spent_usd, 0)
 
     def test_malformed_audit_fails_closed(self):
         self.audit_path.write_text("{bad json}\n", encoding="utf-8")
         with self.assertRaisesRegex(RuntimeError, "failed closed"):
-            BudgetGuard(self.config_path).check("cloud", self.now)
+            self.guard().check("cloud", self.now)
 
     def test_agent_caps_cover_input_duration_and_monthly_cost(self):
-        guard = BudgetGuard(self.config_path)
+        guard = self.guard()
         allowance = guard.check_agent(
             "vision",
             50,
@@ -186,7 +223,7 @@ class BudgetGuardTests(unittest.TestCase):
     def test_agent_cost_check_fails_closed_on_invalid_audit(self):
         self.audit_path.write_text("{bad json}\n", encoding="utf-8")
         with self.assertRaisesRegex(RuntimeError, "failed closed"):
-            BudgetGuard(self.config_path).check_agent("vision", 1, now=self.now)
+            self.guard().check_agent("vision", 1, now=self.now)
 
 
 if __name__ == "__main__":

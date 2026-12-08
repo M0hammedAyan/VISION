@@ -69,8 +69,14 @@ def estimate_messages_tokens(messages: Sequence[Mapping[str, Any]]) -> int:
 class BudgetGuard:
     """Read the audit trail before allowing a provider request."""
 
-    def __init__(self, config_path: Path | str = DEFAULT_CONFIG_PATH) -> None:
+    def __init__(
+        self,
+        config_path: Path | str = DEFAULT_CONFIG_PATH,
+        *,
+        model_config_path: Path | str = PROJECT_ROOT / "config.yaml",
+    ) -> None:
         self.config_path = Path(config_path)
+        self.model_config_path = Path(model_config_path)
         with self.config_path.open("r", encoding="utf-8") as config_file:
             config = yaml.safe_load(config_file)
         if not isinstance(config, dict) or not isinstance(config.get("providers"), dict):
@@ -106,6 +112,49 @@ class BudgetGuard:
         ):
             raise BudgetError(f"Invalid free route list for provider {provider!r}.")
         route_is_free = route in free_routes
+        if route_is_free:
+            try:
+                with self.model_config_path.open(
+                    "r", encoding="utf-8"
+                ) as model_config_file:
+                    model_config = yaml.safe_load(model_config_file)
+            except (OSError, yaml.YAMLError) as exc:
+                raise BudgetError(
+                    f"Could not verify free route {route!r} against config.yaml."
+                ) from exc
+            model_list = (
+                model_config.get("model_list")
+                if isinstance(model_config, dict)
+                else None
+            )
+            matching_models = []
+            if isinstance(model_list, list):
+                matching_models = [
+                    entry["litellm_params"].get("model")
+                    for entry in model_list
+                    if isinstance(entry, dict)
+                    and entry.get("model_name") == route
+                    and isinstance(entry.get("litellm_params"), dict)
+                ]
+            if (
+                len(matching_models) != 1
+                or not isinstance(matching_models[0], str)
+                or not matching_models[0].strip()
+            ):
+                raise BudgetError(
+                    f"Could not find one configured model for free route {route!r} "
+                    "in config.yaml."
+                )
+            configured_model = matching_models[0].casefold()
+            if not (
+                configured_model.startswith(("ollama/", "ollama_chat/"))
+                or configured_model.endswith(":free")
+            ):
+                raise BudgetExceededError(
+                    f"Free route {route!r} is configured with a non-free model in "
+                    "config.yaml; use an Ollama model or a model ending in ':free', "
+                    "or remove the route from free_routes."
+                )
         try:
             cap = Decimal(str(settings["monthly_cap_usd"]))
             input_rate = Decimal(str(settings["input_cost_per_million_tokens_usd"]))
