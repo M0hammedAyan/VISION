@@ -15,3 +15,17 @@
 - Total request time: 19.55 seconds
 
 This is a single cold-start measurement. Only this model was running during the benchmark.
+
+## Repeat measurement
+
+- Date: 2026-12-08
+- Model: `qwen3.5:4b-q4_K_M`
+- Generated tokens: 28
+- Generation time: 3.055 seconds
+- Generation speed: **9.17 tokens/second**
+- Prompt tokens: 33
+- Prompt processing speed: 33.07 tokens/second
+- Model load time: 21.525 seconds
+- Total request time: 25.636 seconds
+
+The earlier 9.63 tokens/second result was also valid for its run: 31 generated tokens over 3.22 seconds. Tokens/second is Ollama's `eval count / eval duration`; it varies between runs with cold-start load and generation duration. Both measurements used one model at a time.
