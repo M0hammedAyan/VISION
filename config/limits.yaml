@@ -1,5 +1,3 @@
-currency: USD
-budget_duration: 1mo
 audit_path: ../data/audit.jsonl
 
 providers:
@@ -8,7 +6,8 @@ providers:
       - cloud
       - nemotron
     monthly_cap_usd: 0.00
-    max_output_tokens: 1024
+    max_output_tokens: 4096
+    default_output_tokens: 2048
     max_input_tokens: 163840
     input_cost_per_million_tokens_usd: 0.00
     output_cost_per_million_tokens_usd: 0.00

@@ -1,13 +1,14 @@
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
 import yaml
 
 from vision.audit import AuditVerification, append_event
-from vision.budget import BudgetExceededError, BudgetGuard
+from vision.budget import BudgetError, BudgetExceededError, BudgetGuard
 
 
 class BudgetGuardTests(unittest.TestCase):
@@ -31,6 +32,7 @@ class BudgetGuardTests(unittest.TestCase):
                     "monthly_cap_usd": cloud_cap,
                     "max_input_tokens": 1000,
                     "max_output_tokens": 100,
+                    "default_output_tokens": 60,
                     "input_cost_per_million_tokens_usd": 1.0,
                     "output_cost_per_million_tokens_usd": 1.0,
                 },
@@ -69,6 +71,18 @@ class BudgetGuardTests(unittest.TestCase):
         self.write_config(cloud_cap=0.0, local_cap=0.0)
         with self.assertRaises(BudgetExceededError):
             BudgetGuard(self.config_path).check("cloud", self.now)
+
+    def test_output_budget_uses_default_and_bounds_retry_reservation(self):
+        guard = BudgetGuard(self.config_path)
+
+        default = guard.check("cloud", self.now)
+        retry = guard.check("cloud", self.now, output_tokens=90)
+
+        self.assertEqual(default.max_output_tokens, 60)
+        self.assertEqual(retry.max_output_tokens, 90)
+        self.assertEqual(retry.reserved_usd, default.reserved_usd + Decimal("0.00003"))
+        with self.assertRaisesRegex(BudgetError, "must be between"):
+            guard.check("cloud", self.now, output_tokens=101)
 
     def test_counts_current_month_spend_and_allows_local_zero_cost(self):
         self.write_event("cloud", 0.999)

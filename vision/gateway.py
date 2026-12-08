@@ -60,6 +60,15 @@ def _configured_models() -> dict[str, str]:
     return models
 
 
+def configured_model_name(route: str) -> str:
+    """Return the configured provider model behind a public route name."""
+    models = _configured_models()
+    try:
+        return models[route]
+    except KeyError as exc:
+        raise ValueError(f"Unknown model route {route!r}.") from exc
+
+
 def _usage_count(usage: Mapping[str, Any], primary: str, alternate: str) -> int:
     if primary not in usage and alternate not in usage:
         raise GatewayError(f"LiteLLM response did not contain {primary}.")
@@ -99,6 +108,7 @@ def call_model(
     agent: str,
     *,
     kill_switch: KillSwitch | None = None,
+    max_output_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Send an OpenAI-compatible chat request through the local proxy.
 
@@ -152,6 +162,7 @@ def call_model(
                 agent,
                 models[route],
                 controller.event,
+                max_output_tokens,
             )
     except GatewayCancelledError:
         _append_model_event(
@@ -172,12 +183,13 @@ def _call_model_locked(
     agent: str,
     model: str,
     cancel_event: Event,
+    max_output_tokens: int | None,
 ) -> dict[str, Any]:
     if cancel_event.is_set():
         raise GatewayCancelledError("Model request cancelled by the kill switch.")
     budget = BudgetGuard()
     try:
-        allowance = budget.check(route)
+        allowance = budget.check(route, output_tokens=max_output_tokens)
     except BudgetExceededError as exc:
         _append_model_event(
             agent=agent,

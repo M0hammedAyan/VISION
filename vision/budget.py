@@ -92,6 +92,8 @@ class BudgetGuard:
         self,
         route: str,
         now: datetime | None = None,
+        *,
+        output_tokens: int | None = None,
     ) -> BudgetAllowance:
         provider = self.route_providers.get(route)
         if provider is None:
@@ -103,16 +105,39 @@ class BudgetGuard:
             input_rate = Decimal(str(settings["input_cost_per_million_tokens_usd"]))
             output_rate = Decimal(str(settings["output_cost_per_million_tokens_usd"]))
             input_tokens = int(settings["max_input_tokens"])
-            output_tokens = int(settings["max_output_tokens"])
+            maximum_output_tokens = int(settings["max_output_tokens"])
+            default_output_tokens = int(
+                settings.get("default_output_tokens", maximum_output_tokens)
+            )
         except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
             raise BudgetError(f"Invalid budget settings for provider {provider!r}.") from exc
 
-        if min(cap, input_rate, output_rate) < 0 or min(input_tokens, output_tokens) < 0:
+        requested_output_tokens = (
+            default_output_tokens if output_tokens is None else output_tokens
+        )
+        if (
+            isinstance(requested_output_tokens, bool)
+            or not isinstance(requested_output_tokens, int)
+            or requested_output_tokens < 0
+            or requested_output_tokens > maximum_output_tokens
+        ):
+            raise BudgetError(
+                f"Requested output token budget for {provider!r} must be between "
+                f"0 and {maximum_output_tokens}."
+            )
+        if (
+            min(cap, input_rate, output_rate) < 0
+            or min(input_tokens, maximum_output_tokens) < 0
+        ):
             raise BudgetError(f"Budget settings for provider {provider!r} cannot be negative.")
+        if not 0 <= default_output_tokens <= maximum_output_tokens:
+            raise BudgetError(
+                f"Default output budget for provider {provider!r} exceeds its maximum."
+            )
 
         reserve = (
             Decimal(input_tokens) * input_rate
-            + Decimal(output_tokens) * output_rate
+            + Decimal(requested_output_tokens) * output_rate
         ) / Decimal(1_000_000)
         current_time = now or datetime.now(timezone.utc)
         spent = self._month_spend(provider, current_time)
@@ -122,7 +147,7 @@ class BudgetGuard:
             spent_usd=spent,
             reserved_usd=reserve,
             cap_usd=cap,
-            max_output_tokens=output_tokens,
+            max_output_tokens=requested_output_tokens,
             max_input_tokens=input_tokens,
         )
         if spent + reserve > cap:

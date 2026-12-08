@@ -138,6 +138,8 @@ class GatewayAuditTests(unittest.TestCase):
         openrouter = limits["providers"]["openrouter"]
         self.assertEqual(set(openrouter["routes"]), {"cloud", "nemotron"})
         self.assertEqual(openrouter["monthly_cap_usd"], 0.0)
+        self.assertEqual(openrouter["default_output_tokens"], 2048)
+        self.assertEqual(openrouter["max_output_tokens"], 4096)
         self.assertEqual(openrouter["input_cost_per_million_tokens_usd"], 0.0)
         self.assertEqual(openrouter["output_cost_per_million_tokens_usd"], 0.0)
         agent_limits = limits["agents"]
@@ -166,6 +168,40 @@ class GatewayAuditTests(unittest.TestCase):
                             )
         self.assertEqual(audit.call_args.kwargs["route"], "nemotron")
         self.assertEqual(audit.call_args.kwargs["cost"], 0.0)
+
+    def test_cloud_retry_budget_is_checked_and_sent_to_the_proxy(self):
+        allowance = BudgetAllowance(
+            provider="openrouter",
+            spent_usd=0,
+            reserved_usd=0,
+            cap_usd=5,
+            max_output_tokens=4096,
+            max_input_tokens=1000,
+        )
+        with patch.dict(os.environ, {"LITELLM_MASTER_KEY": "test-key"}):
+            with patch("vision.gateway.check_permission", return_value=True):
+                with patch("vision.gateway.BudgetGuard") as budget_class:
+                    budget_class.return_value.check.return_value = allowance
+                    budget_class.return_value.check_agent.return_value = (
+                        self.agent_allowance
+                    )
+                    with patch(
+                        "vision.gateway._cancellable_post",
+                        return_value=self.response,
+                    ) as post:
+                        with patch("vision.gateway.append_event"):
+                            call_model(
+                                "cloud",
+                                [{"role": "user", "content": "Hello"}],
+                                "vision",
+                                max_output_tokens=4096,
+                            )
+
+        budget_class.return_value.check.assert_called_once_with(
+            "cloud",
+            output_tokens=4096,
+        )
+        self.assertEqual(post.call_args.kwargs["json"]["max_tokens"], 4096)
 
     def test_oversized_model_input_is_blocked_before_network_request(self):
         allowance = BudgetAllowance(
