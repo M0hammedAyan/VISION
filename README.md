@@ -34,7 +34,7 @@ For `DATABASE_URL`, enter `postgresql://litellm:<password>@127.0.0.1:5432/litell
 
 ## Run
 
-Start the local gateway with `.\scripts\start_gateway.ps1`. The local route uses Ollama; LiteLLM disables thinking on local requests with `reasoning_effort="none"`, which its Ollama adapter maps to `think=false`. `cloud` routes to OpenRouter's free Gemma 4 variant, and `nemotron` is a second free OpenRouter route. Both fall back to local Ollama. To run the foundation checks:
+Start the local gateway with `.\scripts\start_gateway.ps1`. The local route uses Ollama; LiteLLM disables thinking on local requests with `reasoning_effort="none"`, which its Ollama adapter maps to `think=false`. `cloud` routes to OpenRouter's free Gemma 4 variant, and `nemotron` is a second free OpenRouter route. Both fall back to local Ollama. Zero caps and rates are allowed only for routes explicitly listed in `config/limits.yaml` under `free_routes`; other non-local routes need positive monthly caps and input/output rates. To run the foundation checks:
 
 ```powershell
 python -m vision.selftest

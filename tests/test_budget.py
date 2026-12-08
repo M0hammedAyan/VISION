@@ -72,8 +72,45 @@ class BudgetGuardTests(unittest.TestCase):
 
     def test_refuses_cloud_call_when_cap_is_zero(self):
         self.write_config(cloud_cap=0.0, local_cap=0.0)
-        with self.assertRaises(BudgetExceededError):
+        with self.assertRaisesRegex(BudgetExceededError, "explicit free-route entry"):
             BudgetGuard(self.config_path).check("cloud", self.now)
+
+    def test_refuses_nonlocal_route_with_missing_or_zero_price_limits(self):
+        invalid_limits = (
+            ("monthly_cap_usd", 0.0),
+            ("input_cost_per_million_tokens_usd", 0.0),
+            ("output_cost_per_million_tokens_usd", 0.0),
+            ("monthly_cap_usd", None),
+            ("input_cost_per_million_tokens_usd", None),
+            ("output_cost_per_million_tokens_usd", None),
+        )
+        for field, value in invalid_limits:
+            with self.subTest(field=field, value=value):
+                self.write_config(cloud_cap=1.0, local_cap=0.0)
+                config = yaml.safe_load(self.config_path.read_text(encoding="utf-8"))
+                settings = config["providers"]["openrouter"]
+                if value is None:
+                    settings.pop(field)
+                else:
+                    settings[field] = value
+                self.config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+                with self.assertRaisesRegex(BudgetExceededError, "Non-local route"):
+                    BudgetGuard(self.config_path).check("cloud", self.now)
+
+    def test_explicit_free_nonlocal_route_allows_zero_cost_and_cap(self):
+        self.write_config(cloud_cap=0.0, local_cap=0.0)
+        config = yaml.safe_load(self.config_path.read_text(encoding="utf-8"))
+        settings = config["providers"]["openrouter"]
+        settings["free_routes"] = ["cloud"]
+        settings["input_cost_per_million_tokens_usd"] = 0.0
+        settings["output_cost_per_million_tokens_usd"] = 0.0
+        self.config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+        allowance = BudgetGuard(self.config_path).check("cloud", self.now)
+
+        self.assertEqual(allowance.cap_usd, 0)
+        self.assertEqual(allowance.reserved_usd, 0)
 
     def test_output_budget_uses_default_and_bounds_retry_reservation(self):
         guard = BudgetGuard(self.config_path)

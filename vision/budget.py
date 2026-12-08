@@ -100,6 +100,12 @@ class BudgetGuard:
             raise BudgetError(f"No spending cap is configured for route {route!r}.")
 
         settings = self.providers[provider]
+        free_routes = settings.get("free_routes", [])
+        if not isinstance(free_routes, list) or any(
+            not isinstance(free_route, str) for free_route in free_routes
+        ):
+            raise BudgetError(f"Invalid free route list for provider {provider!r}.")
+        route_is_free = route in free_routes
         try:
             cap = Decimal(str(settings["monthly_cap_usd"]))
             input_rate = Decimal(str(settings["input_cost_per_million_tokens_usd"]))
@@ -110,6 +116,11 @@ class BudgetGuard:
                 settings.get("default_output_tokens", maximum_output_tokens)
             )
         except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+            if provider != "ollama" and not route_is_free:
+                raise BudgetExceededError(
+                    f"Non-local route {route!r} needs a positive monthly cap and "
+                    "positive input/output rates, or an explicit free-route entry."
+                ) from exc
             raise BudgetError(f"Invalid budget settings for provider {provider!r}.") from exc
 
         requested_output_tokens = (
@@ -125,11 +136,22 @@ class BudgetGuard:
                 f"Requested output token budget for {provider!r} must be between "
                 f"0 and {maximum_output_tokens}."
             )
+        if not all(value.is_finite() for value in (cap, input_rate, output_rate)):
+            raise BudgetError(f"Budget settings for provider {provider!r} must be finite.")
         if (
             min(cap, input_rate, output_rate) < 0
             or min(input_tokens, maximum_output_tokens) < 0
         ):
             raise BudgetError(f"Budget settings for provider {provider!r} cannot be negative.")
+        if provider != "ollama" and not route_is_free and min(
+            cap,
+            input_rate,
+            output_rate,
+        ) <= 0:
+            raise BudgetExceededError(
+                f"Non-local route {route!r} needs a positive monthly cap and "
+                "positive input/output rates, or an explicit free-route entry."
+            )
         if not 0 <= default_output_tokens <= maximum_output_tokens:
             raise BudgetError(
                 f"Default output budget for provider {provider!r} exceeds its maximum."

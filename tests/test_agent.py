@@ -86,6 +86,20 @@ class VisionAgentTests(unittest.TestCase):
             4096,
         )
 
+    def test_budget_refusal_is_returned_without_crashing_chat(self):
+        self.agent.mode_controller.mode = "CLOUD"
+        self.model_call.side_effect = BudgetExceededError(
+            "Non-local route 'cloud' needs an explicit free-route entry."
+        )
+
+        reply = self.agent.handle_message(IncomingMessage("Hello", "user_text"))
+
+        self.assertEqual(
+            reply.text,
+            "Request blocked by spending limits for this route.",
+        )
+        self.model_call.assert_called_once()
+
     def test_cloud_retry_empty_reply_falls_back_to_local_and_reports_route(self):
         self.agent.mode_controller.mode = "CLOUD"
         self.model_call.side_effect = [
@@ -417,7 +431,7 @@ class VisionAgentTests(unittest.TestCase):
         self.assertNotIn("hello", audit.call_args.kwargs["reason"])
         self.assertNotIn("try again", audit.call_args.kwargs["reason"])
 
-    def test_budget_error_is_audited_and_chat_continues(self):
+    def test_budget_error_is_reported_and_chat_continues(self):
         self.model_call.side_effect = [
             BudgetExceededError("private prompt and secret detail"),
             completion("Recovered after the budget error."),
@@ -432,10 +446,13 @@ class VisionAgentTests(unittest.TestCase):
                 agent=self.agent,
             )
 
-        self.assertTrue(any("model returned an error" in line for line in output))
+        self.assertTrue(
+            any("Request blocked by spending limits" in line for line in output)
+        )
         self.assertIn("VISION> Recovered after the budget error.", output)
-        self.assertNotIn("private prompt", audit.call_args.kwargs["reason"])
-        self.assertNotIn("secret detail", audit.call_args.kwargs["reason"])
+        self.assertNotIn("private prompt", "\n".join(output))
+        self.assertNotIn("secret detail", "\n".join(output))
+        audit.assert_not_called()
 
     def test_hotkey_registration_failure_is_audited_and_chat_continues(self):
         inputs = iter(["/exit"])

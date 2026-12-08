@@ -15,7 +15,7 @@ from vision.gateway import (
     configured_model_name,
 )
 from vision.dispatch import DispatchDenied, TaskDispatcher
-from vision.budget import BudgetError
+from vision.budget import BudgetError, BudgetExceededError
 from vision.briefing import BriefingError, BriefingService, briefing_request
 from vision.audit import append_event
 from vision.control import GLOBAL_KILL_SWITCH, KillSwitch
@@ -441,6 +441,14 @@ class VisionAgent:
                     )
         except GatewayCancelledError:
             response = self.kill_switch.stop_response(self.kill_switch.last_stopped)
+            self._append_history(message, response)
+            return AgentReply(response)
+        except BudgetExceededError:
+            response = "Request blocked by spending limits for this route."
+            self._append_history(message, response)
+            return AgentReply(response)
+        except BudgetError:
+            response = "Request blocked because budget controls could not be verified."
             self._append_history(message, response)
             return AgentReply(response)
         if prepared.redaction is not None:

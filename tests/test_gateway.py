@@ -201,6 +201,7 @@ class GatewayAuditTests(unittest.TestCase):
             limits = yaml.safe_load(limits_file)
         openrouter = limits["providers"]["openrouter"]
         self.assertEqual(set(openrouter["routes"]), {"cloud", "nemotron"})
+        self.assertEqual(set(openrouter["free_routes"]), {"cloud", "nemotron"})
         self.assertEqual(openrouter["monthly_cap_usd"], 0.0)
         self.assertEqual(openrouter["default_output_tokens"], 2048)
         self.assertEqual(openrouter["max_output_tokens"], 4096)

@@ -218,7 +218,7 @@ def _call_model_locked(
     budget = BudgetGuard()
     try:
         allowance = budget.check(route, output_tokens=max_output_tokens)
-    except BudgetExceededError as exc:
+    except BudgetError as exc:
         _append_model_event(
             agent=agent,
             route=route,

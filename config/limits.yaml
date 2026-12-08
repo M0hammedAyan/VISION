@@ -5,6 +5,9 @@ providers:
     routes:
       - cloud
       - nemotron
+    free_routes:
+      - cloud
+      - nemotron
     monthly_cap_usd: 0.00
     max_output_tokens: 4096
     default_output_tokens: 2048
