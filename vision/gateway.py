@@ -88,6 +88,9 @@ def _append_model_event(
     tokens_in: int = 0,
     tokens_out: int = 0,
     cost: float = 0.0,
+    requested_route: str | None = None,
+    served_model: str | None = None,
+    fallback_used: bool = False,
 ) -> None:
     append_event(
         agent=agent,
@@ -99,6 +102,9 @@ def _append_model_event(
         cost=cost,
         result=result,
         reason=reason,
+        requested_route=requested_route if requested_route is not None else route,
+        served_model=served_model if served_model is not None else model,
+        fallback_used=fallback_used,
     )
 
 
@@ -109,6 +115,7 @@ def call_model(
     *,
     kill_switch: KillSwitch | None = None,
     max_output_tokens: int | None = None,
+    requested_route: str | None = None,
 ) -> dict[str, Any]:
     """Send an OpenAI-compatible chat request through the local proxy.
 
@@ -117,6 +124,13 @@ def call_model(
     models = _configured_models()
     if route not in models:
         raise ValueError(f"Unknown model route {route!r}.")
+    if requested_route is None:
+        requested_route = route
+    elif not isinstance(requested_route, str) or not requested_route.strip():
+        raise ValueError("requested_route must be a non-empty route name.")
+    if requested_route not in models:
+        raise ValueError(f"Unknown requested model route {requested_route!r}.")
+    fallback_used = requested_route != route
     if not agent.strip():
         raise ValueError("agent must be a non-empty identifier.")
     controller = kill_switch or GLOBAL_KILL_SWITCH
@@ -127,6 +141,8 @@ def call_model(
             model=models[route],
             result="cancelled",
             reason="Model request blocked because VISION is stopped.",
+            requested_route=requested_route,
+            fallback_used=fallback_used,
         )
         raise GatewayCancelledError("VISION is stopped; say or type `resume`.")
     if not check_permission(agent, "llm_completion"):
@@ -136,6 +152,8 @@ def call_model(
             model=models[route],
             result="blocked",
             reason="LLM request permission was denied.",
+            requested_route=requested_route,
+            fallback_used=fallback_used,
         )
         raise GatewayError("Permission was denied for the LLM request.")
 
@@ -150,6 +168,8 @@ def call_model(
             model=models[route],
             result="cancelled",
             reason="Model request was not started because VISION is stopped.",
+            requested_route=requested_route,
+            fallback_used=fallback_used,
         )
         raise GatewayCancelledError("VISION is stopped; say or type `resume`.")
     try:
@@ -163,6 +183,9 @@ def call_model(
                 models[route],
                 controller.event,
                 max_output_tokens,
+                models,
+                requested_route,
+                fallback_used,
             )
     except GatewayCancelledError:
         _append_model_event(
@@ -171,6 +194,8 @@ def call_model(
             model=models[route],
             result="cancelled",
             reason="Model request cancelled by the kill switch.",
+            requested_route=requested_route,
+            fallback_used=fallback_used,
         )
         raise
     finally:
@@ -184,6 +209,9 @@ def _call_model_locked(
     model: str,
     cancel_event: Event,
     max_output_tokens: int | None,
+    models: dict[str, str],
+    requested_route: str,
+    fallback_used: bool,
 ) -> dict[str, Any]:
     if cancel_event.is_set():
         raise GatewayCancelledError("Model request cancelled by the kill switch.")
@@ -197,6 +225,8 @@ def _call_model_locked(
             model=model,
             result="blocked",
             reason=str(exc),
+            requested_route=requested_route,
+            fallback_used=fallback_used,
         )
         raise
 
@@ -226,6 +256,8 @@ def _call_model_locked(
             result="blocked",
             reason=f"Model input or per-agent cap blocked the request ({type(exc).__name__}).",
             tokens_in=estimated_input_tokens,
+            requested_route=requested_route,
+            fallback_used=fallback_used,
         )
         raise
 
@@ -240,6 +272,8 @@ def _call_model_locked(
             model=model,
             result="error",
             reason="Gateway credential lookup failed.",
+            requested_route=requested_route,
+            fallback_used=fallback_used,
         )
         raise GatewayError("Could not load LITELLM_MASTER_KEY from Credential Manager.") from exc
     if not gateway_key:
@@ -249,6 +283,8 @@ def _call_model_locked(
             model=model,
             result="error",
             reason="Gateway credential is not configured.",
+            requested_route=requested_route,
+            fallback_used=fallback_used,
         )
         raise GatewayError("LITELLM_MASTER_KEY is not available in Credential Manager.")
 
@@ -278,6 +314,8 @@ def _call_model_locked(
             model=model,
             result="error",
             reason="Gateway network request failed.",
+            requested_route=requested_route,
+            fallback_used=fallback_used,
         )
         raise GatewayError(f"Could not reach the LiteLLM gateway at {GATEWAY_URL}.") from exc
     if cancel_event.is_set():
@@ -291,6 +329,8 @@ def _call_model_locked(
             model=model,
             result="error",
             reason=reason,
+            requested_route=requested_route,
+            fallback_used=fallback_used,
         )
         raise GatewayError(reason)
 
@@ -303,6 +343,8 @@ def _call_model_locked(
             model=model,
             result="error",
             reason="LiteLLM returned invalid JSON.",
+            requested_route=requested_route,
+            fallback_used=fallback_used,
         )
         raise GatewayError("LiteLLM returned invalid JSON.") from exc
     if not isinstance(result, dict):
@@ -312,6 +354,8 @@ def _call_model_locked(
             model=model,
             result="error",
             reason="LiteLLM returned an unexpected response shape.",
+            requested_route=requested_route,
+            fallback_used=fallback_used,
         )
         raise GatewayError("LiteLLM returned an unexpected response shape.")
 
@@ -341,6 +385,8 @@ def _call_model_locked(
             reason="LiteLLM response usage or cost metadata was invalid.",
             tokens_in=tokens_in,
             tokens_out=tokens_out,
+            requested_route=requested_route,
+            fallback_used=fallback_used,
         )
         if isinstance(exc, GatewayError):
             raise
@@ -348,6 +394,16 @@ def _call_model_locked(
     actual_model = result.get("model")
     if not isinstance(actual_model, str) or not actual_model:
         actual_model = model
+    fallback_route = next(
+        (
+            candidate_route
+            for candidate_route, configured_model in models.items()
+            if candidate_route != route
+            and actual_model in {candidate_route, configured_model}
+        ),
+        None,
+    )
+    fallback_used = fallback_used or fallback_route is not None
     _append_model_event(
         agent=agent,
         route=route,
@@ -357,7 +413,16 @@ def _call_model_locked(
         tokens_in=tokens_in,
         tokens_out=tokens_out,
         cost=cost,
+        requested_route=requested_route,
+        served_model=actual_model,
+        fallback_used=fallback_used,
     )
+    result["_vision_route"] = {
+        "requested_route": requested_route,
+        "served_route": fallback_route or route,
+        "served_model": actual_model,
+        "fallback_used": fallback_used,
+    }
     return result
 
 

@@ -429,7 +429,11 @@ class VisionAgent:
                     raise
                 except (GatewayError, BudgetError):
                     route_used = "local"
-                    result = self._invoke_model("local", prepared.messages)
+                    result = self._invoke_model(
+                        "local",
+                        prepared.messages,
+                        requested_route=prepared.route,
+                    )
                     response = self._response_text(result)
                     fallback_notice = (
                         "The cloud route returned no visible text; "
@@ -443,8 +447,16 @@ class VisionAgent:
             response = prepared.redaction.restore(response)
         if fallback_notice:
             response = f"{response}\n\n({fallback_notice})"
-        self._record_model_reply(route_used, result)
-        response = self._guard_model_output(response, route_used)
+        gateway_fallback_used = self._record_model_reply(route_used, result)
+        if gateway_fallback_used and not fallback_notice:
+            response = (
+                f"{response}\n\n(The requested {prepared.route} route was "
+                "served by a gateway fallback.)"
+            )
+        response = self._guard_model_output(
+            response,
+            self.last_route or route_used,
+        )
         self._append_history(message, response)
         return AgentReply(response, sensitivity=sensitivity)
 
@@ -454,10 +466,13 @@ class VisionAgent:
         messages: Sequence[dict],
         *,
         max_output_tokens: int | None = None,
+        requested_route: str | None = None,
     ) -> dict:
         options = {}
         if max_output_tokens is not None:
             options["max_output_tokens"] = max_output_tokens
+        if requested_route is not None:
+            options["requested_route"] = requested_route
         if self.model_call is call_model:
             return self.model_call(
                 route,
@@ -473,12 +488,22 @@ class VisionAgent:
             return self.kill_switch.stop_response(self.kill_switch.last_stopped)
         return result.result or result.error or "The task returned no result."
 
-    def _record_model_reply(self, route: str, result: dict) -> None:
-        model = result.get("model")
+    def _record_model_reply(self, route: str, result: dict) -> bool:
+        route_metadata = result.get("_vision_route")
+        fallback_used = False
+        if isinstance(route_metadata, dict):
+            served_route = route_metadata.get("served_route")
+            if isinstance(served_route, str) and served_route:
+                route = served_route
+            fallback_used = route_metadata.get("fallback_used") is True
+            model = route_metadata.get("served_model")
+        else:
+            model = result.get("model")
         if not isinstance(model, str) or not model.strip():
             model = configured_model_name(route)
         self.last_route = route
         self.last_model = model.strip()
+        return fallback_used
 
     def _record_stub_reply(self, agent_id: str) -> None:
         self.last_route = f"agent:{agent_id}"

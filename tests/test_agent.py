@@ -101,8 +101,34 @@ class VisionAgentTests(unittest.TestCase):
             [call.args[0] for call in self.model_call.call_args_list],
             ["cloud", "cloud", "local"],
         )
+        self.assertEqual(
+            self.model_call.call_args_list[-1].kwargs["requested_route"],
+            "cloud",
+        )
         self.assertIn("Local recovery.", reply.text)
         self.assertIn("reply came from the local route", reply.text)
+
+    def test_gateway_fallback_is_reported_and_status_uses_served_route(self):
+        self.agent.mode_controller.mode = "CLOUD"
+        result = completion("Fallback reply.")
+        result["model"] = "ollama_chat/qwen3.5:4b-q4_K_M"
+        result["_vision_route"] = {
+            "requested_route": "cloud",
+            "served_route": "local",
+            "served_model": result["model"],
+            "fallback_used": True,
+        }
+        self.model_call.return_value = result
+
+        reply = self.agent.handle_message(IncomingMessage("Hello", "user_text"))
+
+        self.assertIn("Fallback reply.", reply.text)
+        self.assertIn(
+            "requested cloud route was served by a gateway fallback",
+            reply.text,
+        )
+        self.assertEqual(self.agent.last_route, "local")
+        self.assertEqual(self.agent.last_model, result["model"])
 
     def test_cloud_empty_reply_without_length_does_not_retry(self):
         self.agent.mode_controller.mode = "CLOUD"

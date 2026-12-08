@@ -1,11 +1,12 @@
 import io
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from vision.gateway_check import (
     CHECK_PROMPT,
     CLOUD_CHECK_MAX_TOKENS,
     LOCAL_CHECK_MAX_TOKENS,
+    main,
     run_checks,
 )
 from vision.secrets import SecretStoreError
@@ -17,6 +18,7 @@ def response(
     content="OK",
     reasoning_content=None,
     finish_reason="stop",
+    model=None,
 ):
     result = Mock()
     result.status_code = status_code
@@ -24,9 +26,12 @@ def response(
     message = {"content": content}
     if reasoning_content is not None:
         message["reasoning_content"] = reasoning_content
-    result.json.return_value = {
+    body = {
         "choices": [{"message": message, "finish_reason": finish_reason}]
     }
+    if model is not None:
+        body["model"] = model
+    result.json.return_value = body
     return result
 
 
@@ -144,6 +149,42 @@ class GatewayCheckTests(unittest.TestCase):
             report,
         )
         self.assertNotIn("secret-value", report)
+
+    def test_require_cloud_fails_when_cloud_routes_use_local_fallback(self):
+        local_model = "ollama_chat/qwen3.5:4b-q4_K_M"
+
+        def fake_post(_url, *, json, **_kwargs):
+            return response(model=local_model)
+
+        for require_cloud, expected_result in ((False, 0), (True, 1)):
+            with self.subTest(require_cloud=require_cloud):
+                output = io.StringIO()
+                result = run_checks(
+                    output=output,
+                    port_probe=lambda: True,
+                    secret_getter=lambda _name: "secret-value",
+                    get_request=Mock(return_value=response()),
+                    post_request=fake_post,
+                    require_cloud=require_cloud,
+                )
+
+                report = output.getvalue()
+                self.assertEqual(result, expected_result)
+                self.assertEqual(
+                    report.count("FAIL tiny request on cloud route"),
+                    2 if require_cloud else 0,
+                )
+                if require_cloud:
+                    self.assertIn("Cloud route cloud was served by fallback route local", report)
+                else:
+                    self.assertIn("served via fallback route local", report)
+                self.assertNotIn("secret-value", report)
+
+    def test_require_cloud_cli_flag_is_forwarded_to_checks(self):
+        with patch("vision.gateway_check.run_checks", return_value=1) as checks:
+            self.assertEqual(main(["--require-cloud"]), 1)
+
+        checks.assert_called_once_with(require_cloud=True)
 
     def test_empty_or_reasoning_only_replies_fail_every_model_route(self):
         output = io.StringIO()

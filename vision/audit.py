@@ -35,6 +35,11 @@ RECORD_FIELDS = {
     "previous_hash",
     "hash",
 }
+MODEL_CALL_FIELDS = {
+    "requested_route",
+    "served_model",
+    "fallback_used",
+}
 _SECRET_PATTERNS = (
     re.compile(r"(?i)\bsk-[A-Za-z0-9_-]{16,}\b"),
     re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*"),
@@ -99,12 +104,19 @@ def _safe_reason(reason: str) -> str:
 
 
 def _validate_event(event: dict[str, Any]) -> None:
-    if set(event) != RECORD_FIELDS:
+    event_fields = set(event)
+    if event_fields not in (RECORD_FIELDS, RECORD_FIELDS | MODEL_CALL_FIELDS):
         raise ValueError("Audit record fields do not match the required schema.")
     for field in ("time", "agent", "action", "route", "model", "reason",
                   "previous_hash", "hash"):
         if not isinstance(event[field], str):
             raise ValueError(f"Audit field {field!r} must be a string.")
+    if MODEL_CALL_FIELDS <= event_fields:
+        for field in ("requested_route", "served_model"):
+            if not isinstance(event[field], str) or not event[field].strip():
+                raise ValueError(f"Audit field {field!r} must be a non-empty string.")
+        if type(event["fallback_used"]) is not bool:
+            raise ValueError("Audit field 'fallback_used' must be a boolean.")
     timestamp = datetime.fromisoformat(event["time"].replace("Z", "+00:00"))
     if timestamp.tzinfo is None:
         raise ValueError("Audit timestamps must include a timezone.")
@@ -191,9 +203,20 @@ def append_event(
     cost: float = 0.0,
     result: str,
     reason: str = "",
+    requested_route: str | None = None,
+    served_model: str | None = None,
+    fallback_used: bool | None = None,
     path: Path | str = DEFAULT_AUDIT_PATH,
 ) -> dict[str, Any]:
     """Append one validated event and return the exact record written."""
+    model_call_fields = (requested_route, served_model, fallback_used)
+    if action == "llm_completion" and any(value is None for value in model_call_fields):
+        raise AuditError("Model-call audit records require route metadata.")
+    if any(value is not None for value in model_call_fields) and any(
+        value is None for value in model_call_fields
+    ):
+        raise AuditError("Model-call route metadata must be provided together.")
+
     audit_path = Path(path)
     with _file_lock(audit_path):
         events, verification = _read_verified_unlocked(audit_path)
@@ -215,6 +238,12 @@ def append_event(
             "reason": _safe_reason(reason),
             "previous_hash": previous_hash,
         }
+        if all(value is not None for value in model_call_fields):
+            record.update(
+                requested_route=requested_route,
+                served_model=served_model,
+                fallback_used=fallback_used,
+            )
         record["hash"] = _record_hash(record)
         try:
             _validate_event(record)

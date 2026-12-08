@@ -5,6 +5,7 @@ from pathlib import Path
 
 from vision.audit import (
     GENESIS_HASH,
+    MODEL_CALL_FIELDS,
     RECORD_FIELDS,
     AuditError,
     append_event,
@@ -31,17 +32,45 @@ class AuditLogTests(unittest.TestCase):
             cost=0.0,
             result="success",
             reason=reason,
+            requested_route="local",
+            served_model="local",
+            fallback_used=False,
             path=self.path,
         )
 
     def test_appends_required_fields_and_chains_hashes(self):
         first = self.append()
         second = self.append("second")
-        self.assertEqual(set(first), RECORD_FIELDS)
+        self.assertEqual(set(first), RECORD_FIELDS | MODEL_CALL_FIELDS)
         self.assertEqual(first["previous_hash"], GENESIS_HASH)
         self.assertEqual(second["previous_hash"], first["hash"])
         self.assertTrue(verify_audit(self.path).valid)
         self.assertEqual(verify_audit(self.path).records, 2)
+
+    def test_model_call_records_require_complete_route_metadata(self):
+        with self.assertRaisesRegex(AuditError, "require route metadata"):
+            append_event(
+                agent="vision",
+                action="llm_completion",
+                route="local",
+                model="local",
+                result="success",
+                path=self.path,
+            )
+
+    def test_fallback_used_must_be_boolean(self):
+        with self.assertRaisesRegex(AuditError, "must be a boolean"):
+            append_event(
+                agent="vision",
+                action="llm_completion",
+                route="local",
+                model="local",
+                result="success",
+                requested_route="cloud",
+                served_model="local",
+                fallback_used=1,
+                path=self.path,
+            )
 
     def test_manual_edit_is_detected_and_further_append_is_refused(self):
         self.append()

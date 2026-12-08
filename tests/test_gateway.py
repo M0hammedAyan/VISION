@@ -59,6 +59,38 @@ class GatewayAuditTests(unittest.TestCase):
         self.assertEqual(audit.call_args.kwargs["cost"], 0.001)
         self.assertEqual(audit.call_args.kwargs["tokens_in"], 7)
         self.assertEqual(audit.call_args.kwargs["tokens_out"], 1)
+        self.assertEqual(audit.call_args.kwargs["requested_route"], "cloud")
+        self.assertEqual(audit.call_args.kwargs["served_model"], "configured-model")
+        self.assertIs(audit.call_args.kwargs["fallback_used"], False)
+
+    def test_cloud_fallback_is_recorded_and_returned_to_vision(self):
+        local_model = "ollama_chat/qwen3.5:4b-q4_K_M"
+        self.response.json.return_value["model"] = local_model
+        with patch.dict(os.environ, {"LITELLM_MASTER_KEY": "test-key"}):
+            with patch("vision.gateway.check_permission", return_value=True):
+                with patch("vision.gateway.BudgetGuard") as budget_class:
+                    budget_class.return_value.check.return_value = self.allowance
+                    budget_class.return_value.check_agent.return_value = self.agent_allowance
+                    with patch("vision.gateway._cancellable_post", return_value=self.response):
+                        with patch("vision.gateway.append_event") as audit:
+                            result = call_model(
+                                "cloud",
+                                [{"role": "user", "content": "Hello"}],
+                                "vision",
+                            )
+
+        self.assertEqual(audit.call_args.kwargs["requested_route"], "cloud")
+        self.assertEqual(audit.call_args.kwargs["served_model"], local_model)
+        self.assertIs(audit.call_args.kwargs["fallback_used"], True)
+        self.assertEqual(
+            result["_vision_route"],
+            {
+                "requested_route": "cloud",
+                "served_route": "local",
+                "served_model": local_model,
+                "fallback_used": True,
+            },
+        )
 
     def test_zero_cost_local_call_is_audited_as_zero(self):
         self.response.headers = {"x-litellm-response-cost": "8.0"}
@@ -88,6 +120,35 @@ class GatewayAuditTests(unittest.TestCase):
         self.assertEqual(audit.call_args.kwargs["cost"], 0.0)
         self.assertEqual(audit.call_args.kwargs["route"], "local")
 
+    def test_agent_selected_fallback_keeps_original_requested_route(self):
+        local_allowance = BudgetAllowance(
+            provider="ollama",
+            spent_usd=0,
+            reserved_usd=0,
+            cap_usd=0,
+            max_output_tokens=16,
+            max_input_tokens=1000,
+        )
+        with patch.dict(os.environ, {"LITELLM_MASTER_KEY": "test-key"}):
+            with patch("vision.gateway.check_permission", return_value=True):
+                with patch("vision.gateway.BudgetGuard") as budget_class:
+                    budget_class.return_value.check.return_value = local_allowance
+                    budget_class.return_value.check_agent.return_value = self.agent_allowance
+                    with patch("vision.gateway._cancellable_post", return_value=self.response):
+                        with patch("vision.gateway.append_event") as audit:
+                            result = call_model(
+                                "local",
+                                [{"role": "user", "content": "Hello"}],
+                                "vision",
+                                requested_route="cloud",
+                            )
+
+        self.assertEqual(audit.call_args.kwargs["route"], "local")
+        self.assertEqual(audit.call_args.kwargs["requested_route"], "cloud")
+        self.assertEqual(audit.call_args.kwargs["served_model"], "configured-model")
+        self.assertIs(audit.call_args.kwargs["fallback_used"], True)
+        self.assertEqual(result["_vision_route"]["served_route"], "local")
+
     def test_budget_block_is_audited_without_sending_request(self):
         with patch("vision.gateway.BudgetGuard") as budget_class:
             budget_class.return_value.check.side_effect = BudgetExceededError("cap reached")
@@ -98,6 +159,9 @@ class GatewayAuditTests(unittest.TestCase):
                             call_model("cloud", [{"role": "user", "content": "Hello"}], "u")
         post.assert_not_called()
         self.assertEqual(audit.call_args.kwargs["result"], "blocked")
+        self.assertEqual(audit.call_args.kwargs["requested_route"], "cloud")
+        self.assertEqual(audit.call_args.kwargs["served_model"], "openrouter/google/gemma-4-26b-a4b-it:free")
+        self.assertIs(audit.call_args.kwargs["fallback_used"], False)
 
     def test_gateway_config_has_cloud_local_routes_and_fallback(self):
         config_path = Path(__file__).parents[1] / "config.yaml"

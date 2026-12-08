@@ -64,6 +64,9 @@ class BudgetGuardTests(unittest.TestCase):
             cost=cost,
             result="success",
             reason="budget test",
+            requested_route=route,
+            served_model=route,
+            fallback_used=False,
             path=self.audit_path,
         )
 
