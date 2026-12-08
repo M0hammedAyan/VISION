@@ -80,7 +80,7 @@ class KillSwitchTests(unittest.TestCase):
                 memory,
                 work_delay_seconds=1 if agent_id == "jarvis" else 0,
             )
-            for agent_id in ("jarvis", "friday", "edith", "dume", "u", "ultron")
+            for agent_id in ("jarvis", "friday", "edith", "dume", "u")
         }
         dispatcher_audit = Mock()
         dispatcher = TaskDispatcher(

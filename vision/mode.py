@@ -49,14 +49,14 @@ MODE_TARGET_PATTERN = re.compile(
     r"\b(?:mode|cloud|private|local|auto)\b",
     re.IGNORECASE,
 )
-DIRECT_AGENT_IDS = frozenset({"jarvis", "friday", "edith", "dume", "u", "ultron"})
+DIRECT_AGENT_IDS = frozenset({"jarvis", "friday", "edith", "dume", "u"})
 DIRECT_ADDRESS_PATTERN = re.compile(
     r"(?i)^(?:"
-    r"ask\s+(?P<ask_agent>jarvis|friday|edith|dume|dum-e|ultron|u)"
+    r"ask\s+(?P<ask_agent>jarvis|friday|edith|dume|dum-e|u)"
     r"\s+to\s+(?P<ask_instruction>\S.*)"
-    r"|hey\s+(?P<hey_agent>jarvis|friday|edith|dume|dum-e|ultron|u)"
+    r"|hey\s+(?P<hey_agent>jarvis|friday|edith|dume|dum-e|u)"
     r"\s+(?P<hey_instruction>\S.*)"
-    r"|(?P<plain_agent>jarvis|friday|edith|dume|dum-e|ultron|u)"
+    r"|(?P<plain_agent>jarvis|friday|edith|dume|dum-e|u)"
     r"(?P<plain_separator>\s*[,:\-]\s*|\s+)"
     r"(?P<plain_instruction>\S.*))$",
     re.DOTALL,

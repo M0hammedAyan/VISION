@@ -1,6 +1,6 @@
 # Project VISION
 
-VISION is a local-first foundation for a personal multi-agent AI. This stage implements the VISION orchestrator and six deterministic stub agents; the other agents remain unimplemented.
+VISION is a local-first foundation for a personal multi-agent AI. This stage implements the VISION orchestrator and five deterministic stub agents; the other agents remain unimplemented.
 
 ## Requirements
 
@@ -48,7 +48,7 @@ Run the text-first VISION agent with `python -m vision.agent`; add `--voice` to 
 
 Say or type `Vision, stop everything` to persistently stop VISION and cancel active stub/model work; on Windows, `Ctrl+Alt+S` does the same. VISION reports what was active, and no new work starts until you say or type `resume`. The stopped flag is stored in ignored `data\vision_kill.json`.
 
-Use `/task <instruction>` to send a request to one of the six deterministic stub agents. VISION routes planning to JARVIS, research to FRIDAY, explanations to EDITH, organization to DUM-E, creative tasks to U, and coding/testing to ULTRON. These are test stubs only; together with VISION they make seven agents.
+Use `/task <instruction>` to send a request to one of the five deterministic stub agents. VISION routes agent tracking, failure records, permission checks, injection tests, and system security reports to JARVIS; research to FRIDAY; explanations to EDITH; organization to DUM-E; and creative tasks to U. These are test stubs only; together with VISION they make six agents. The project has no code-building agent.
 
 Address an agent with `<Name>, ...`, `<Name>: ...`, `hey <Name> ...`, or `ask <Name> to ...`. Longer agent names also accept `<Name> ...` without punctuation; for U, use punctuation or `hey`/`ask` so ordinary “thank u” text is not routed. The selected agent remains the reply target until `respond to VISION`. Stub answers are labeled `(test stub)`. Untrusted agent or external messages cannot change the reply target.
 
@@ -68,7 +68,7 @@ Local inference is serialized so the gateway and voice engine do not run local m
 
 Install the voice dependencies with `python -m pip install -r requirements.txt`, then download the configured Piper model files with `.\scripts\download_voices.ps1`. The first `listen()` call downloads faster-whisper's `small` model into ignored `data\whisper\`. Press and hold Space to record, then release to transcribe. `listen(audio_path=...)` transcribes an existing recording. Both speech operations are audited without storing speech text.
 
-`config/voices.yaml` maps each agent to its own medium-quality Piper voice: vision—Lessac, jarvis—Ryan, friday—Amy, edith—HFC Female, dume—HFC Male, ultron—Joe, and u—Kristin. Per-agent speed and pitch settings are applied locally. Piper's Python package provides Windows x64 wheels; if its install fails on this machine, use the official Piper release binary instead.
+`config/voices.yaml` maps each agent to its own medium-quality Piper voice: vision—Lessac, jarvis—Ryan, friday—Amy, edith—HFC Female, dume—HFC Male, and u—Kristin. Per-agent speed and pitch settings are applied locally. Piper's Python package provides Windows x64 wheels; if its install fails on this machine, use the official Piper release binary instead.
 
 ## Permissions
 

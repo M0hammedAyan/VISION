@@ -58,12 +58,12 @@ class VoiceTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def test_config_has_seven_distinct_valid_voice_profiles(self):
+    def test_config_has_six_distinct_valid_voice_profiles(self):
         with patch.object(voice, "VOICE_CONFIG_PATH", Path(__file__).parents[1] / "config" / "voices.yaml"):
             config = voice._voice_config()
         profiles = config["agents"]
         self.assertEqual(set(profiles), AGENT_IDS)
-        self.assertEqual(len({profile["model_path"] for profile in profiles.values()}), 7)
+        self.assertEqual(len({profile["model_path"] for profile in profiles.values()}), 6)
         self.assertTrue(all(-3 <= profile["pitch_semitones"] <= 3 for profile in profiles.values()))
 
     def test_speak_loads_a_different_voice_for_each_agent(self):

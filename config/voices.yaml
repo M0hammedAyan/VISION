@@ -36,12 +36,6 @@ agents:
     pitch_semitones: -1
     noise_scale: 0.667
     noise_w_scale: 0.80
-  ultron:
-    model_path: data/voices/en_US-joe-medium.onnx
-    speed: 0.92
-    pitch_semitones: -3
-    noise_scale: 0.667
-    noise_w_scale: 0.80
   u:
     model_path: data/voices/en_US-kristin-medium.onnx
     speed: 1.08

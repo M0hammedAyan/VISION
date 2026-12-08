@@ -13,11 +13,20 @@ class VisionTaskExamples(unittest.TestCase):
         self.addCleanup(self.permission_patch.stop)
         self.dispatcher = TaskDispatcher(Mock(), audit_fn=Mock())
 
-    def test_jarvis_planning_example(self):
-        result = self.dispatcher.dispatch(
-            "Plan my next project milestone", "user_text"
+    def test_jarvis_security_scope_examples(self):
+        instructions = (
+            "Track agent activity",
+            "Record an agent failure",
+            "Check permissions",
+            "Run an injection test",
+            "Create a system security report",
         )
-        self.assertEqual(result.from_agent, "jarvis")
+        for instruction in instructions:
+            with self.subTest(instruction=instruction):
+                self.assertEqual(
+                    self.dispatcher.choose_agent(instruction),
+                    "jarvis",
+                )
 
     def test_friday_research_example(self):
         result = self.dispatcher.dispatch(
@@ -36,12 +45,6 @@ class VisionTaskExamples(unittest.TestCase):
             "Organize this checklist", "user_text"
         )
         self.assertEqual(result.from_agent, "dume")
-
-    def test_ultron_coding_example(self):
-        result = self.dispatcher.dispatch(
-            "Test this Python function", "user_text"
-        )
-        self.assertEqual(result.from_agent, "ultron")
 
     def test_u_creative_example(self):
         result = self.dispatcher.dispatch(

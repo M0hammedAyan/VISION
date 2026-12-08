@@ -16,19 +16,27 @@ from vision.voice import speak
 
 TaskStatus = Literal["pending", "running", "completed", "cancelled", "blocked", "error"]
 STUB_ROLES: Mapping[str, str] = {
-    "jarvis": "planning and coordination stub",
+    "jarvis": "agent security and failure-tracking stub",
     "friday": "research and summarization stub",
     "edith": "explanation and accessibility stub",
     "dume": "organization and routine-task stub",
     "u": "creative and general-task stub",
-    "ultron": "coding and testing stub",
 }
 TASK_ROUTING = {
-    "jarvis": ("plan", "schedule", "calendar", "coordinate"),
+    "jarvis": (
+        "track agent",
+        "agent tracking",
+        "agent failure",
+        "failure record",
+        "permission check",
+        "check permissions",
+        "injection test",
+        "system security",
+        "security report",
+    ),
     "friday": ("research", "search", "news", "sources"),
     "edith": ("explain", "describe", "accessibility"),
     "dume": ("organize", "tidy", "clean up"),
-    "ultron": ("code", "build", "test", "debug"),
     "u": ("poster", "design", "creative", "image"),
 }
 

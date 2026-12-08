@@ -12,12 +12,11 @@ VISION is a personal multi-agent AI that runs on my Windows 11 laptop (RTX 3050 
 
 ## The agents (final roles)
 - VISION: orchestrator. Plans, delegates, reports to me, gives my daily briefings and news himself, reads every agent's memory.
-- JARVIS: security checker. Checks my system, all agents and the code we build; tracks every agent and records why one fails; verifies ULTRON's code before release. Independent from ULTRON.
+- JARVIS: security checker. Tracks every agent and records failures; checks permissions and injection resistance; produces system security reports. JARVIS does not review or build code.
 - FRIDAY: operator. Messaging, scheduling and my research, in the background. FRIDAY is one logical agent available on the PC and mobile phone. When the phone is connected to the PC over an authenticated Wi-Fi or Bluetooth peer link, FRIDAY can ask VISION or a PC-side agent to find a requested file in an authorized shared folder and return it to the phone. The connection alone never grants file access or bypasses approvals; every transfer is user-authorized and audited without logging file contents or secrets.
 - EDITH: eyes. Screen, camera, live web search on screen, opens and works in apps. On demand only, never always watching.
 - DUM-E: maintenance. Files, folders, search, copy, automation, create and delete.
 - U: creative engineer. Images, video, slide visuals, design assets.
-- ULTRON: builder and auditor. Builds apps in a sandbox; works with JARVIS.
 Reply rules: default is agent to VISION to me. If I address an agent by name it answers me until I say "respond to VISION". Agents can message each other and every such message is audited.
 Memory: common memory (agents only propose entries; VISION or I approve), individual memory per agent (readable by that agent and VISION), and single-item grants I create by command.
 
@@ -46,7 +45,7 @@ AUTO (default), CLOUD and PRIVATE (local only), changed only by my voice or text
 Open-source framework (orchestrator, agents, memory, persona files); the privacy router; a labelled prompt dataset (synthetic or consented text only) with an evaluation harness; six demo episodes (memory survives restart, private data stays local, injected text cannot change anything, background research while I work, offline fallback, kill switch); the checklist document; a final report.
 
 ## Build order and status
-Foundation (done), VISION (done, with four bug fixes in progress), then DUM-E, U, FRIDAY, JARVIS, EDITH, ULTRON, in that order. Do only the current item.
+Foundation (done), VISION, then DUM-E, U, FRIDAY, JARVIS, and EDITH, in that order. Do only the current item. No code-building agent is part of the project.
 
 ## How to work
 - Read the repo first and reuse existing modules. Do not duplicate or rewrite them. Before changing foundation code, tell me why and ask.

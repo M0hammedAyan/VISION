@@ -80,21 +80,6 @@ agents:
     web_search: logged
     shell_exec: approval
     tool_exec: approval
-  ultron:
-    llm_completion: logged
-    agent_dispatch: logged
-    stt: auto
-    tts: auto
-    memory_read: auto
-    memory_write: logged
-    memory_propose: logged
-    memory_approve: approval
-    memory_share: approval
-    file_read: logged
-    file_write: approval
-    web_search: logged
-    shell_exec: approval
-    tool_exec: approval
   u:
     llm_completion: logged
     agent_dispatch: logged

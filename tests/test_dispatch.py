@@ -58,9 +58,17 @@ class TaskDispatchTests(unittest.TestCase):
         self.assertEqual(set(result.to_dict()), expected)
         self.assertEqual(task.to_dict()["source"], "agent")
 
-    def test_dispatcher_builds_all_six_stub_roles(self):
+    def test_dispatcher_builds_all_configured_stub_roles(self):
         self.assertEqual(set(self.dispatcher.agents), set(STUB_ROLES))
-        self.assertEqual(len(STUB_ROLES), 6)
+        self.assertEqual(len(STUB_ROLES), 5)
+
+    def test_removed_coding_agent_cannot_be_dispatched(self):
+        with self.assertRaisesRegex(ValueError, "Unknown stub agent"):
+            self.dispatcher.dispatch_to(
+                "ultron",
+                "Test this Python function",
+                requester_source="user_text",
+            )
 
     def test_user_request_selects_agent_and_returns_fake_result(self):
         result = self.dispatcher.dispatch(

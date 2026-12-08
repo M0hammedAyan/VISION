@@ -44,7 +44,7 @@ REMEMBER_PATTERN = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 TASK_PATTERN = re.compile(r"^/task\s+(\S.*)$", re.IGNORECASE | re.DOTALL)
-MEMORY_AGENT_PATTERN = r"(jarvis|friday|edith|dume|dum-e|u|ultron)"
+MEMORY_AGENT_PATTERN = r"(jarvis|friday|edith|dume|dum-e|u)"
 MEMORY_RECALL_PATTERN = re.compile(
     rf"(?i)^(?:vision[\s,:-]+)?what does\s+{MEMORY_AGENT_PATTERN}"
     r"\s+remember about\s+(.+)$",

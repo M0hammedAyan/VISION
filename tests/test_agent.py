@@ -649,7 +649,6 @@ class VisionAgentTests(unittest.TestCase):
             ("hey Friday find sources", "friday", "find sources"),
             ("ask Edith to explain this", "edith", "explain this"),
             ("DUM-E organize my files", "dume", "organize my files"),
-            ("Ultron: test the code", "ultron", "test the code"),
         )
         for index, (text, target, instruction) in enumerate(cases):
             with self.subTest(text=text):

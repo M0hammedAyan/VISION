@@ -210,11 +210,10 @@ class GatewayAuditTests(unittest.TestCase):
         agent_limits = limits["agents"]
         self.assertEqual(
             set(agent_limits),
-            {"vision", "jarvis", "friday", "edith", "dume", "u", "ultron"},
+            {"vision", "jarvis", "friday", "edith", "dume", "u"},
         )
         self.assertEqual(agent_limits["vision"]["max_input_tokens"], 3000)
         self.assertEqual(agent_limits["jarvis"]["max_time_seconds"], 120)
-        self.assertEqual(agent_limits["ultron"]["monthly_cost_cap_usd"], 0.0)
 
     def test_nemotron_free_route_uses_reported_provider_cost(self):
         response = self.response
