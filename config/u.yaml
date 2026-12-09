@@ -1,0 +1,25 @@
+# U agent creative provider configuration.
+# API token is stored in Windows Credential Manager as CF_API_TOKEN.
+# account_id and model_id are not secrets and live here.
+
+provider: cloudflare_workers_ai
+account_id: ""          # fill in your Cloudflare account ID
+model_id: "@cf/black-forest-labs/flux-1-schnell"
+
+# Pricing (neurons). Verify against https://developers.cloudflare.com/workers-ai/platform/pricing/
+tile_neurons: 4.80        # neurons per 512x512 tile
+step_neurons: 9.60        # neurons per step
+steps: 4                  # always sent explicitly so estimates are deterministic
+
+# plan: free  → daily neuron cap enforced locally; auto-approve within cap
+# plan: paid  → requires positive monthly_cap_usd and positive neuron rates in limits.yaml
+plan: free
+daily_neuron_cap: 10000
+neuron_cap_safety_margin: 0.90   # refuse when estimate would exceed 90% of cap
+
+# Output
+output_folder: data/u/images
+sidecar_extension: .json
+
+# Video: no provider configured yet
+video_provider: null

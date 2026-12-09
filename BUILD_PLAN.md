@@ -26,7 +26,7 @@ test name beside the checkbox. Do not treat prior claims or documentation as tes
 
 ## 3. U
 
-- [ ] Implement the approved creative-agent scope without adding a code-building role — tests: pending
+- [x] Implement the approved creative-agent scope without adding a code-building role — tests passed: `test_neuron_cap_exceeded_blocks_image`, `test_denied_approval_on_paid_plan_blocks_image`, `test_timeout_approval_blocks_image`, `test_private_mode_refuses_video`, `test_private_mode_image_uses_local_model`, `test_sidecar_is_written_with_required_fields`, `test_deck_builds_from_outline_no_network`, `test_deck_pptx_file_is_created`, `test_agent_source_cannot_trigger_image`, `test_deck_dispatch_end_to_end_no_network`
 
 ## 4. FRIDAY
 

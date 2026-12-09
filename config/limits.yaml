@@ -24,6 +24,13 @@ providers:
     input_cost_per_million_tokens_usd: 0.00
     output_cost_per_million_tokens_usd: 0.00
 
+  cloudflare_workers_ai:
+    # plan: free uses daily_neuron_cap from config/u.yaml; monthly_cap_usd must be 0.00
+    # plan: paid requires positive monthly_cap_usd and positive neuron rates
+    monthly_cap_usd: 0.00
+    tile_cost_per_neuron_usd: 0.0000110   # $0.0000528 / 4.80 neurons per tile
+    step_cost_per_neuron_usd: 0.0000110   # $0.0001056 / 9.60 neurons per step
+
 agents:
   vision:
     max_input_tokens: 3000
@@ -45,7 +52,11 @@ agents:
     max_input_tokens: 1500
     max_time_seconds: 120
     monthly_cost_cap_usd: 0.00
+    max_operation_files: 100
+    max_file_bytes: 16777216
   u:
     max_input_tokens: 1500
     max_time_seconds: 120
     monthly_cost_cap_usd: 0.00
+    max_image_neurons_per_call: 10000
+    max_deck_slides: 20

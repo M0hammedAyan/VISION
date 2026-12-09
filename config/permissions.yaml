@@ -78,7 +78,11 @@ agents:
     file_read: logged
     file_write: approval
     permanent_delete: approval
+    recycle_delete: approval
+    recycle_restore: approval
     recycle_write: logged
+    system_info: logged
+    automation: approval
     web_search: logged
     shell_exec: approval
     tool_exec: approval
@@ -97,3 +101,8 @@ agents:
     web_search: logged
     shell_exec: approval
     tool_exec: approval
+    image_generate: logged
+    image_generate_local: logged
+    video_generate: approval
+    deck_build: logged
+    prompt_improve: logged

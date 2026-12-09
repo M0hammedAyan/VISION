@@ -7,8 +7,10 @@ import yaml
 
 from vision.budget import BudgetGuard
 from vision.dispatch import (
+    AGENT_ROLES,
     STUB_ROLES,
     DispatchDenied,
+    DumeAgent,
     ResultMessage,
     StubAgent,
     TaskDispatcher,
@@ -59,11 +61,14 @@ class TaskDispatchTests(unittest.TestCase):
         self.assertEqual(task.to_dict()["source"], "agent")
 
     def test_dispatcher_builds_all_configured_stub_roles(self):
-        self.assertEqual(set(self.dispatcher.agents), set(STUB_ROLES))
-        self.assertEqual(len(STUB_ROLES), 5)
+        self.assertEqual(set(self.dispatcher.agents), set(AGENT_ROLES))
+        self.assertEqual(len(STUB_ROLES), 3)
+        self.assertIsInstance(self.dispatcher.agents["dume"], DumeAgent)
+        from vision.u import UAgent
+        self.assertIsInstance(self.dispatcher.agents["u"], UAgent)
 
     def test_removed_coding_agent_cannot_be_dispatched(self):
-        with self.assertRaisesRegex(ValueError, "Unknown stub agent"):
+        with self.assertRaisesRegex(ValueError, "Unknown agent"):
             self.dispatcher.dispatch_to(
                 "ultron",
                 "Test this Python function",

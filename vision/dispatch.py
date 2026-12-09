@@ -17,15 +17,20 @@ from vision.dume import (
 )
 from vision.messages import IncomingMessage, MessageSource, is_user_source
 from vision.permissions import check_permission
+from vision.u import UAgent, UOperationDenied, UOperationError
 from vision.voice import speak
 
 TaskStatus = Literal["pending", "running", "completed", "cancelled", "blocked", "error"]
-STUB_ROLES: Mapping[str, str] = {
+AGENT_ROLES: Mapping[str, str] = {
     "jarvis": "agent security and failure-tracking stub",
     "friday": "research and summarization stub",
     "edith": "explanation and accessibility stub",
-    "dume": "organization and routine-task stub with file operations",
-    "u": "creative and general-task stub",
+    "dume": "local file maintenance",
+    "u": "creative engineer: images, video, decks",
+}
+STUB_ROLES = {
+    agent_id: role for agent_id, role in AGENT_ROLES.items()
+    if agent_id not in {"dume", "u"}
 }
 TASK_ROUTING = {
     "jarvis": (
@@ -43,13 +48,49 @@ TASK_ROUTING = {
     "edith": ("explain", "describe", "accessibility"),
     "dume": (
         "organize",
+        "organise",
+        "organize downloads",
+        "organise downloads",
         "tidy",
         "clean up",
+        "clean temp",
+        "back up",
+        "disk space",
+        "running apps",
+        "running processes",
+        "find my",
+        "find file",
+        "copy",
+        "move",
+        "rename",
+        "create file",
+        "create folder",
+        "search files",
         "permanently delete",
         "delete permanently",
+        "undo delete",
+        "delete ",
         "write to",
     ),
-    "u": ("poster", "design", "creative", "image"),
+    "u": (
+        "poster",
+        "design",
+        "creative",
+        "image",
+        "generate image",
+        "make image",
+        "draw",
+        "illustrate",
+        "video",
+        "deck",
+        "slide",
+        "presentation",
+        "pptx",
+        "visual",
+        "artwork",
+        "logo",
+        "banner",
+    ),
 }
 
 
@@ -129,12 +170,12 @@ class StubAgent:
         speak_fn=speak,
         work_delay_seconds: float = 0,
     ) -> None:
-        if agent_id not in STUB_ROLES:
-            raise ValueError(f"Unknown stub agent: {agent_id!r}.")
+        if agent_id not in AGENT_ROLES:
+            raise ValueError(f"Unknown agent: {agent_id!r}.")
         if work_delay_seconds < 0:
             raise ValueError("work_delay_seconds cannot be negative.")
         self.agent_id = agent_id
-        self.role = STUB_ROLES[agent_id]
+        self.role = AGENT_ROLES[agent_id]
         self.memory = memory
         self.speak_fn = speak_fn
         self.work_delay_seconds = work_delay_seconds
@@ -224,6 +265,54 @@ class StubAgent:
         self.speak_fn(self.agent_id, text)
 
 
+class DumeAgent(StubAgent):
+    """Local file-maintenance agent with its own memory and voice profile."""
+
+    def __init__(
+        self,
+        memory: AgentMemory,
+        file_operations: DumeFileOperations,
+        *,
+        speak_fn=speak,
+    ) -> None:
+        super().__init__("dume", memory, speak_fn=speak_fn)
+        self.role = AGENT_ROLES["dume"]
+        self.file_operations = file_operations
+
+    def run_task(
+        self,
+        task: TaskMessage,
+        cancel_event=None,
+        timeout_seconds: float | None = None,
+    ) -> ResultMessage:
+        if task.to_agent != self.agent_id or task.source != "agent":
+            raise ValueError("DUM-E task recipient and source are invalid.")
+        return ResultMessage(
+            task.task_id,
+            self.agent_id,
+            task.from_agent,
+            task.instruction,
+            task.source,
+            "blocked",
+            error="DUM-E could not parse that as a supported local file task.",
+        )
+
+    def execute_file_task(
+        self,
+        instruction: str,
+        source: MessageSource,
+        *,
+        cancel_event=None,
+        timeout_seconds: float = 120,
+    ) -> str | None:
+        return self.file_operations.execute(
+            instruction,
+            source,
+            cancel_event=cancel_event,
+            timeout_seconds=timeout_seconds,
+        )
+
+
 class TaskDispatcher:
     """Dispatch tasks; only user-originated requests can start operations."""
 
@@ -236,19 +325,23 @@ class TaskDispatcher:
         budget_guard: BudgetGuard | None = None,
         kill_switch: KillSwitch | None = None,
         dume_file_operations: DumeFileOperations | None = None,
+        u_agent: UAgent | None = None,
     ) -> None:
+        self.dume_file_operations = (
+            dume_file_operations or DumeFileOperations.from_config()
+        )
         self.agents = dict(agents) if agents is not None else {
             agent_id: StubAgent(agent_id, memory)
             for agent_id in STUB_ROLES
         }
-        if set(self.agents) != set(STUB_ROLES):
-            raise ValueError("Stub registry must contain every configured stub agent.")
+        if agents is None:
+            self.agents["dume"] = DumeAgent(memory, self.dume_file_operations)
+            self.agents["u"] = u_agent or UAgent(memory)
+        if set(self.agents) != set(AGENT_ROLES):
+            raise ValueError("Agent registry must contain every configured role.")
         self.audit_fn = audit_fn
         self.budget_guard = budget_guard or BudgetGuard()
         self.kill_switch = kill_switch or GLOBAL_KILL_SWITCH
-        self.dume_file_operations = (
-            dume_file_operations or DumeFileOperations.from_config()
-        )
 
     @staticmethod
     def choose_agent(instruction: str) -> str:
@@ -284,7 +377,7 @@ class TaskDispatcher:
         if not instruction.strip():
             raise ValueError("Task instruction cannot be empty.")
         if target not in self.agents:
-            raise ValueError(f"Unknown stub agent: {target!r}.")
+            raise ValueError(f"Unknown agent: {target!r}.")
         if self.kill_switch.is_stopped:
             self._audit(
                 agent="vision",
@@ -357,13 +450,23 @@ class TaskDispatcher:
             started = monotonic()
             try:
                 operation_result = (
-                    self.dume_file_operations.execute(
+                    agent.execute_file_task(
                         instruction,
                         requester_source,
                         cancel_event=self.kill_switch.event,
+                        timeout_seconds=allowance.max_time_seconds,
                     )
-                    if target == "dume"
-                    else None
+                    if isinstance(agent, DumeAgent)
+                    else (
+                        agent.execute(
+                            instruction,
+                            requester_source,
+                            cancel_event=self.kill_switch.event,
+                            timeout_seconds=allowance.max_time_seconds,
+                        )
+                        if isinstance(agent, UAgent)
+                        else None
+                    )
                 )
                 if operation_result is None:
                     result = agent.run_task(
@@ -392,6 +495,26 @@ class TaskDispatcher:
                     error=str(exc),
                 )
             except DumeOperationError as exc:
+                result = ResultMessage(
+                    task.task_id,
+                    target,
+                    task.from_agent,
+                    task.instruction,
+                    task.source,
+                    "error",
+                    error=str(exc),
+                )
+            except UOperationDenied as exc:
+                result = ResultMessage(
+                    task.task_id,
+                    target,
+                    task.from_agent,
+                    task.instruction,
+                    task.source,
+                    "blocked",
+                    error=str(exc),
+                )
+            except UOperationError as exc:
                 result = ResultMessage(
                     task.task_id,
                     target,
