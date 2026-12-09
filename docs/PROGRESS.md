@@ -3,20 +3,29 @@
 Updated by the agent after every task. I review the diff.
 
 ## NEXT
-Do docs/specs/00-fixup.md. Then stop and send the paste-back summary.
-After it passes: docs/specs/friday.md, then jarvis.md, then edith.md, then integration.md. One at a time.
+Do docs/specs/friday.md. Then stop and send the paste-back summary.
+After it passes: jarvis.md, then edith.md, then integration.md. One at a time.
 
-## Status (as of 2026-12-09, from audit reports and agent summaries; verify)
+## Status (as of 2026-12-09)
 | Part | State |
 |---|---|
 | Foundation | Built. NOT proven: no real cloud call ever confirmed. gateway_check --require-cloud not yet run by me |
-| VISION | Code built, 169+ tests pass. Plan ticks not recorded earlier |
-| DUM-E | Built. Needs verification against the Windows path-escape and undo tests. A sensitivity audit was removed to pass a test and must be restored |
-| U | Images via Cloudflare and decks built. Local fallback is a stub. Video is a stub. Section 3 is PARTIAL |
+| VISION | Code built, 169+ tests pass |
+| DUM-E | Built and verified. All path-escape, undo, dry-run, audit-privacy and sensitivity tests pass |
+| U | Images via Cloudflare and decks built. Local fallback is PARTIAL (stub). Video is PARTIAL (stub) |
 | FRIDAY | Not started |
 | JARVIS | Not started (reduced scope, read-only) |
 | EDITH | Not started (optional, highest privacy risk) |
 | ULTRON | Removed from scope |
+
+## 00-fixup completed (2026-12-09)
+- DUM-E sensitivity audit restored; `_route_result` now emits `action="sensitivity_check"` for all three paths including clean pass.
+- `test_write_outside_recycle_runs_only_after_explicit_approval` fixed to find file-op event by `action` name.
+- New DUM-E tests: sensitivity_check on every routed request, undo from manifest, dry-run default >5 files, file contents never in audit, content-search sensitivity routing.
+- U: sensitivity check now runs on the final (improved) prompt. `neurons` stored as a structured audit field. Failed requests counted in daily budget. `account_id` moved to secrets store as `CF_ACCOUNT_ID`. `data/u/` gitignored.
+- `docs/ARCHITECTURE.md` verified and corrected against the code.
+- `docs/AGENTS.md` updated with required first line.
+- 237 tests pass, 0 failures. Commit: `9b6c215f` (items 1-3), doc changes committed separately.
 
 ## Decisions
 - Removed ULTRON and any coding agent.
