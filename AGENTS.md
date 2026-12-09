@@ -1,5 +1,7 @@
 # PROJECT VISION: BRIEF
 
+Read docs/WORKFLOW.md and docs/SECURITY_RULES.md first.
+
 ## What this is
 VISION is a personal multi-agent AI that runs on my Windows 11 laptop (RTX 3050 6 GB VRAM, 16 GB RAM, i5-13450HX). It is also a research project for my college students' research club. The research question is privacy-aware model routing for a personal agent: use strong cloud models for most work, and keep private data on my machine.
 
