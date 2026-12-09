@@ -8,6 +8,7 @@ from typing import Iterable
 SERVICE_NAME = "ProjectVISION"
 SECRET_NAMES = frozenset(
     {
+        "CF_ACCOUNT_ID",
         "CF_API_TOKEN",
         "DATABASE_URL",
         "LITELLM_MASTER_KEY",

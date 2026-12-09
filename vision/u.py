@@ -86,7 +86,13 @@ def _estimate_neurons(cfg: dict[str, Any], width: int, height: int) -> float:
 
 
 def _daily_neurons_used(audit_path: Path) -> float:
-    """Sum neuron costs recorded today (UTC) from the audit log."""
+    """Sum neuron costs recorded today (UTC) from the audit log.
+
+    Reads the structured ``neurons`` field written by ``_audit_u``.
+    Falls back to parsing ``reason`` only for legacy records that lack it.
+    Counts *all* image_generate events (success, error, blocked) so that
+    failed requests are not silently excluded from the daily budget.
+    """
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     events, verification = read_verified_events(audit_path)
     if not verification.valid:
@@ -100,10 +106,13 @@ def _daily_neurons_used(audit_path: Path) -> float:
         event_day = event["time"][:10]
         if event_day != today:
             continue
-        # neurons stored in reason as "neurons=<float>"
-        m = re.search(r"neurons=([\d.]+)", event.get("reason", ""))
-        if m:
-            total += float(m.group(1))
+        # Prefer the structured field; fall back to reason string for old records.
+        if "neurons" in event:
+            total += float(event["neurons"])
+        else:
+            m = re.search(r"neurons=([\d.]+)", event.get("reason", ""))
+            if m:
+                total += float(m.group(1))
     return total
 
 
@@ -172,8 +181,10 @@ def _audit_u(
     reason: str,
     *,
     cost: float = 0.0,
+    neurons: float | None = None,
 ) -> None:
-    audit_fn(
+    """Append a U audit event.  Pass ``neurons`` to store it as a structured field."""
+    kwargs: dict = dict(
         agent="u",
         action=action,
         route="local",
@@ -185,6 +196,9 @@ def _audit_u(
         fallback_used=False,
         cost=cost,
     )
+    if neurons is not None:
+        kwargs["neurons"] = neurons
+    audit_fn(**kwargs)
 
 
 class UAgent:
@@ -301,7 +315,7 @@ class UAgent:
         cfg, limits = _load_config()
         audit_path = (LIMITS_PATH.parent / limits.get("audit_path", "../data/audit.jsonl")).resolve()
 
-        # Sensitivity-route the prompt before any cloud call
+        # Sensitivity-route the ORIGINAL prompt before any cloud call
         decision = self.sensitivity_router(IncomingMessage(prompt, source))
         if decision.fail_closed or decision.label == "sensitive":
             _audit_u(
@@ -327,6 +341,7 @@ class UAgent:
                 "image_generate",
                 "blocked",
                 f"Neuron budget exceeded: {exc}",
+                neurons=neurons,
             )
             raise
 
@@ -345,11 +360,26 @@ class UAgent:
                     "image_generate",
                     "blocked",
                     f"User denied approval; neurons={neurons:.1f}",
+                    neurons=neurons,
                 )
                 raise UOperationDenied("Image generation was not approved.")
 
         # Improve prompt via local model (best-effort; never blocks)
         improved_prompt = self._improve_prompt(prompt)
+
+        # Sensitivity-route the FINAL (improved) prompt before sending to cloud
+        final_decision = self.sensitivity_router(IncomingMessage(improved_prompt, source))
+        if final_decision.fail_closed or final_decision.label == "sensitive":
+            _audit_u(
+                self.audit_fn,
+                "image_generate",
+                "blocked",
+                "Improved prompt blocked by sensitivity router.",
+                neurons=neurons,
+            )
+            raise UOperationDenied(
+                "The improved prompt was blocked by the sensitivity router."
+            )
 
         # Call provider
         return self._call_cloudflare(
@@ -366,17 +396,22 @@ class UAgent:
         height: int,
         audit_path: Path,
     ) -> str:
-        account_id = cfg.get("account_id", "").strip()
         model_id = cfg.get("model_id", "").strip()
-        if not account_id or not model_id:
+        if not model_id:
             raise UOperationError(
-                "Cloudflare account_id and model_id must be set in config/u.yaml."
+                "model_id must be set in config/u.yaml."
             )
 
         try:
-            token = get_secret("CF_API_TOKEN")
+            account_id = get_secret("CF_ACCOUNT_ID") or ""
+            token = get_secret("CF_API_TOKEN") or ""
         except SecretStoreError as exc:
-            raise UOperationError("CF_API_TOKEN could not be loaded.") from exc
+            raise UOperationError("Cloudflare credentials could not be loaded.") from exc
+        if not account_id:
+            raise UOperationError(
+                "CF_ACCOUNT_ID is not stored. "
+                "Run: python -m vision.secrets_cli set CF_ACCOUNT_ID"
+            )
         if not token:
             raise UOperationError(
                 "CF_API_TOKEN is not stored. "
@@ -395,7 +430,8 @@ class UAgent:
             self.audit_fn,
             "image_generate",
             "success",
-            f"phase=started; neurons={neurons:.1f}; provider=cloudflare_workers_ai",
+            f"phase=started; provider=cloudflare_workers_ai",
+            neurons=neurons,
         )
 
         started = time.monotonic()
@@ -411,7 +447,8 @@ class UAgent:
                 self.audit_fn,
                 "image_generate",
                 "error",
-                f"HTTP request failed; neurons={neurons:.1f}",
+                "HTTP request failed.",
+                neurons=neurons,
             )
             raise UOperationError("Cloudflare image request failed.") from exc
 
@@ -422,7 +459,8 @@ class UAgent:
                 self.audit_fn,
                 "image_generate",
                 "error",
-                f"HTTP {response.status_code}; neurons={neurons:.1f}",
+                f"HTTP {response.status_code}.",
+                neurons=neurons,
             )
             raise UOperationError(
                 f"Cloudflare returned HTTP {response.status_code}."
@@ -435,7 +473,8 @@ class UAgent:
                 self.audit_fn,
                 "image_generate",
                 "error",
-                f"Empty response; neurons={neurons:.1f}",
+                "Empty response.",
+                neurons=neurons,
             )
             raise UOperationError("Cloudflare returned an empty image response.")
 
@@ -445,8 +484,8 @@ class UAgent:
             self.audit_fn,
             "image_generate",
             "success",
-            f"phase=completed; neurons={neurons:.1f}; "
-            f"elapsed={elapsed:.1f}s; file={result.path.name}",
+            f"phase=completed; elapsed={elapsed:.1f}s; file={result.path.name}",
+            neurons=neurons,
         )
         return (
             f"Image saved: {result.path}\n"

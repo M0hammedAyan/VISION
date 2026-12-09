@@ -252,6 +252,17 @@ class VisionAgent:
         )
         self.briefing_service.kill_switch = self.kill_switch
         self.sensitivity_classifier = sensitivity_classifier
+        if sensitivity_classifier is classify_message:
+            self.dispatcher.dume_file_operations.sensitivity_router = (
+                lambda result: classify_message(
+                    result,
+                    kill_switch=self.kill_switch,
+                )
+            )
+        else:
+            self.dispatcher.dume_file_operations.sensitivity_router = (
+                sensitivity_classifier
+            )
         self.history: list[HistoryTurn] = []
         self.last_route: str | None = None
         self.last_model: str | None = None

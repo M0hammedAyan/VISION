@@ -1,9 +1,9 @@
 # U agent creative provider configuration.
-# API token is stored in Windows Credential Manager as CF_API_TOKEN.
-# account_id and model_id are not secrets and live here.
+# API token and account ID are stored in Windows Credential Manager:
+#   python -m vision.secrets_cli set CF_API_TOKEN
+#   python -m vision.secrets_cli set CF_ACCOUNT_ID
 
 provider: cloudflare_workers_ai
-account_id: ""          # fill in your Cloudflare account ID
 model_id: "@cf/black-forest-labs/flux-1-schnell"
 
 # Pricing (neurons). Verify against https://developers.cloudflare.com/workers-ai/platform/pricing/

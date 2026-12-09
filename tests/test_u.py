@@ -294,7 +294,7 @@ class ImageSidecarTests(unittest.TestCase):
             with patch("vision.u.check_permission", return_value=True):
                 with patch("vision.u._load_config", return_value=(cfg, limits)):
                     with patch("vision.u._check_neuron_budget"):
-                        with patch("vision.u.get_secret", return_value="fake-token"):
+                        with patch("vision.u.get_secret", side_effect=lambda name: {"CF_API_TOKEN": "fake-token", "CF_ACCOUNT_ID": "acct123"}.get(name)):
                             with patch.object(agent, "_improve_prompt", return_value="a poster"):
                                 agent._generate_image("a poster", "user_text")
 
@@ -503,7 +503,7 @@ class AuditTests(unittest.TestCase):
             with patch("vision.u.check_permission", return_value=True):
                 with patch("vision.u._load_config", return_value=(cfg, limits)):
                     with patch("vision.u._check_neuron_budget"):
-                        with patch("vision.u.get_secret", return_value="fake-token"):
+                        with patch("vision.u.get_secret", side_effect=lambda name: {"CF_API_TOKEN": "fake-token", "CF_ACCOUNT_ID": "acct123"}.get(name)):
                             with patch.object(agent, "_improve_prompt", return_value="a poster"):
                                 agent._generate_image("a poster", "user_text")
 
@@ -512,7 +512,9 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(len(image_calls) >= 2)  # started + completed
         completed = [c for c in image_calls if "completed" in c.get("reason", "")]
         self.assertTrue(completed)
-        self.assertIn("neurons=", completed[0]["reason"])
+        # neurons is now a structured field, not embedded in the reason string
+        self.assertIn("neurons", completed[0])
+        self.assertIsInstance(completed[0]["neurons"], float)
         # Audit must never contain the prompt text
         for call in image_calls:
             self.assertNotIn("a poster", call.get("reason", ""))
@@ -542,10 +544,135 @@ class AuditTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# Untrusted source
+# Sensitivity check on final (improved) prompt
 # ---------------------------------------------------------------------------
 
-class UntrustedSourceTests(unittest.TestCase):
+class ImprovedPromptSensitivityTests(unittest.TestCase):
+    def test_improver_output_with_phone_number_is_blocked(self):
+        """If the prompt improver injects a phone number the final prompt must be blocked."""
+        from vision.sensitivity import SensitivityDecision
+
+        call_count = [0]
+
+        def router(msg):
+            call_count[0] += 1
+            # Block only when the phone number appears in the content
+            if "555-1234" in msg.content:
+                return SensitivityDecision("sensitive", (), "test", "local", False)
+            return SensitivityDecision("public", (), "test", "local", False)
+
+        agent = _make_agent(
+            http_post=_fake_http_ok,
+            sensitivity_router=router,
+        )
+        # Improver injects a phone number into the prompt
+        with patch.object(agent, "_improve_prompt", return_value="a poster 555-1234"):
+            with patch("vision.u.check_permission", return_value=True):
+                with patch("vision.u._check_neuron_budget"):
+                    with patch("vision.u._load_config") as mock_cfg:
+                        mock_cfg.return_value = (
+                            {
+                                "plan": "free",
+                                "tile_neurons": 4.80,
+                                "step_neurons": 9.60,
+                                "steps": 4,
+                                "daily_neuron_cap": 10000,
+                                "neuron_cap_safety_margin": 0.90,
+                                "provider": "cloudflare_workers_ai",
+                                "account_id": "acct",
+                                "model_id": "@cf/test",
+                                "output_folder": "data/u/images",
+                                "sidecar_extension": ".json",
+                            },
+                            {
+                                "providers": {},
+                                "audit_path": "../data/audit.jsonl",
+                                "agents": {"u": {}},
+                            },
+                        )
+                        with self.assertRaises(UOperationDenied) as ctx:
+                            agent._generate_image("a poster", "user_text")
+        self.assertIn("improved", str(ctx.exception).casefold())
+        # Router must have been called at least twice: once for original, once for improved
+        self.assertGreaterEqual(call_count[0], 2)
+
+
+# ---------------------------------------------------------------------------
+# Structured neurons field in audit
+# ---------------------------------------------------------------------------
+
+class NeuronAuditFieldTests(unittest.TestCase):
+    def test_failed_request_neurons_are_counted_in_audit(self):
+        """An HTTP error must still emit an audit event with the neurons field."""
+        audit_fn = Mock()
+        agent = _make_agent(http_post=_fake_http_error, audit_fn=audit_fn)
+        cfg = {
+            "plan": "free",
+            "tile_neurons": 4.80,
+            "step_neurons": 9.60,
+            "steps": 4,
+            "daily_neuron_cap": 10000,
+            "neuron_cap_safety_margin": 0.90,
+            "provider": "cloudflare_workers_ai",
+            "account_id": "acct",
+            "model_id": "@cf/test",
+            "output_folder": "data/u/images",
+            "sidecar_extension": ".json",
+        }
+        limits = {
+            "providers": {},
+            "audit_path": "../data/audit.jsonl",
+            "agents": {"u": {}},
+        }
+        with patch("vision.u.check_permission", return_value=True):
+            with patch("vision.u._load_config", return_value=(cfg, limits)):
+                with patch("vision.u._check_neuron_budget"):
+                    with patch("vision.u.get_secret", side_effect=lambda name: {"CF_API_TOKEN": "fake-token", "CF_ACCOUNT_ID": "acct"}.get(name)):
+                        with patch.object(agent, "_improve_prompt", return_value="a poster"):
+                            with self.assertRaises(Exception):
+                                agent._generate_image("a poster", "user_text")
+        calls = [c.kwargs for c in audit_fn.call_args_list]
+        error_calls = [c for c in calls if c.get("result") == "error"]
+        self.assertTrue(error_calls, "Expected at least one error audit event")
+        # The error event must carry the structured neurons field
+        self.assertIn("neurons", error_calls[0])
+
+    def test_neurons_stored_as_structured_field_not_only_in_reason(self):
+        """Completed image_generate audit must carry neurons as a kwarg, not just in reason."""
+        audit_fn = Mock()
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = _make_agent(http_post=_fake_http_ok, audit_fn=audit_fn)
+            cfg = {
+                "plan": "free",
+                "tile_neurons": 4.80,
+                "step_neurons": 9.60,
+                "steps": 4,
+                "daily_neuron_cap": 10000,
+                "neuron_cap_safety_margin": 0.90,
+                "provider": "cloudflare_workers_ai",
+                "account_id": "acct123",
+                "model_id": "@cf/test",
+                "output_folder": tmp,
+                "sidecar_extension": ".json",
+            }
+            limits = {
+                "providers": {},
+                "audit_path": "../data/audit.jsonl",
+                "agents": {"u": {}},
+            }
+            with patch("vision.u.check_permission", return_value=True):
+                with patch("vision.u._load_config", return_value=(cfg, limits)):
+                    with patch("vision.u._check_neuron_budget"):
+                        with patch("vision.u.get_secret", side_effect=lambda name: {"CF_API_TOKEN": "fake-token", "CF_ACCOUNT_ID": "acct123"}.get(name)):
+                            with patch.object(agent, "_improve_prompt", return_value="a poster"):
+                                agent._generate_image("a poster", "user_text")
+        calls = [c.kwargs for c in audit_fn.call_args_list]
+        image_calls = [c for c in calls if c.get("action") == "image_generate"]
+        for call in image_calls:
+            self.assertIn("neurons", call, f"neurons field missing from audit call: {call}")
+
+
+
     def test_agent_source_cannot_trigger_image(self):
         agent = _make_agent()
         with self.assertRaises(UOperationDenied):
